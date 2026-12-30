@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import sqlite3
 import sys
 import threading
@@ -158,23 +157,14 @@ def bind(d):
             raise Problem("请检查邮箱类型和地址")
         if kind != "imap" and not email.endswith("@" + kind + ".com"):
             raise Problem("邮箱地址与服务不匹配")
-        secret = providers.seal(auth.password)
-        a = dict(email=email, kind=kind, secret=secret)
         if kind == "imap":
-            for name in ("imap", "smtp"):
-                host = d[name].lower().strip()
-                if (
-                    not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", host)
-                    or len(host) > 253
-                ):
-                    raise Problem("请输入完整服务器域名，不含协议和端口")
-                a[name] = host
-            a["port"] = int(d["port"])
-            if a["port"] not in (465, 587):
-                raise Problem("请选择加密 SMTP 端口")
-            secret = providers.seal(
-                json.dumps({k: a[k] for k in ("imap", "smtp", "port", "secret")})
-            )
+            try:
+                secret = providers.custom_secret(email, auth.password, auth.imap, auth.smtp, auth.port)
+            except ValueError as exc:
+                raise Problem(str(exc))
+        else:
+            secret = providers.seal(auth.password)
+        a = providers.connection_account(dict(email=email, kind=kind, secret=secret))
         try:
             with providers.inbox(a):
                 pass

@@ -1,6 +1,8 @@
 import email
 from mailfiles import graph_files, smtp_files, mime_files, outlook_files
 import imaplib
+import ipaddress
+import socket
 import json
 import os
 from pathlib import Path
@@ -138,6 +140,67 @@ tls = ssl.create_default_context()
 imaplib.Commands["ID"] = ("AUTH", "NONAUTH")
 
 
+def custom_secret(email_address, password, imap, smtp, port):
+    settings = {"email": email_address, "secret": seal(password), "port": port}
+    if port not in (465, 587):
+        raise ValueError("请选择加密 SMTP 端口")
+    for name, host in (("imap", imap), ("smtp", smtp)):
+        host = host.strip().lower()
+        if len(host) > 253 or not re.fullmatch(
+            r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host
+        ):
+            raise ValueError("请输入完整服务器域名，不含协议和端口")
+        settings[name] = host
+    return seal(json.dumps(settings))
+
+
+def connection_account(a):
+    if a["kind"] != "imap" or "imap" in a:
+        return a
+    settings = json.loads(reveal(a["secret"]))
+    if settings["email"] != a["email"]:
+        raise ValueError("邮箱配置与地址不符")
+    return {**a, **settings}
+
+
+def public_socket(host, port, timeout):
+    # Connect to the validated address directly. TLS still checks the original hostname.
+    results = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    for _, _, _, _, target in results:
+        ip = ipaddress.ip_address(target[0])
+        if not ip.is_global or ip.is_multicast or (ip.version == 6 and ip.is_site_local):
+            raise ValueError("仅支持公网邮件服务器")
+        if ip.version == 6 and (ip.ipv4_mapped or ip.sixtofour or ip.teredo
+                                or ip in ipaddress.ip_network("64:ff9b::/96")):
+            raise ValueError("不支持过渡地址")
+    for family, kind, proto, _, target in results:
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(timeout)
+            sock.connect(target)
+            return sock
+        except OSError:
+            sock.close()
+    raise OSError("无法连接邮件服务器")
+
+
+class PublicIMAP(imaplib.IMAP4_SSL):
+    def _create_socket(self, timeout):
+        sock = public_socket(self.host, self.port, timeout)
+        return self.ssl_context.wrap_socket(sock, server_hostname=self.host)
+
+
+class PublicSMTP(smtplib.SMTP):
+    def _get_socket(self, host, port, timeout):
+        return public_socket(host, port, timeout)
+
+
+class PublicSMTPS(smtplib.SMTP_SSL):
+    def _get_socket(self, host, port, timeout):
+        sock = public_socket(host, port, timeout)
+        return self.context.wrap_socket(sock, server_hostname=host)
+
+
 def endpoint(a):
     if a["kind"] == "company":
         return COMPANIES[a["email"].rsplit("@", 1)[1]]
@@ -148,7 +211,9 @@ def endpoint(a):
 
 @contextmanager
 def inbox(a, *, readonly=True):
-    with imaplib.IMAP4_SSL(
+    a = connection_account(a)
+    client = PublicIMAP if INDEPENDENT and a["kind"] == "imap" else imaplib.IMAP4_SSL
+    with client(
         endpoint(a)[0], 993, ssl_context=tls, timeout=12
     ) as conn:
         conn.sock.settimeout(16)
@@ -179,11 +244,15 @@ def send(a, c, to="", subject="", body="", mid="", files=()):
             ]
         graph(access(a, c), "/sendMail", json={"message": msg})
         return
+    a = connection_account(a)
     _, host, port = endpoint(a)
+    public = INDEPENDENT and a["kind"] == "imap"
+    implicit = PublicSMTPS if public else smtplib.SMTP_SSL
+    starttls = PublicSMTP if public else smtplib.SMTP
     with (
-        smtplib.SMTP_SSL(host, port, timeout=16, context=tls)
+        implicit(host, port, timeout=16, context=tls)
         if port == 465
-        else smtplib.SMTP(host, port, timeout=16)
+        else starttls(host, port, timeout=16)
     ) as smtp:
         if port == 587:
             smtp.starttls(context=tls)

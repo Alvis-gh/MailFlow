@@ -287,7 +287,8 @@ function open(name, data: any = {}) {
   modal.value = name;
   f.value = {
     aid: select.value || accounts.value[0]?.id,
-    provider: state.value?.companyEnabled ? "company" : "qq", port:465,
+    provider: standalone || state.value?.customImapEnabled ? "imap" : state.value?.companyEnabled ? "company" : "qq",
+    port: 465,
     priority: 10,
     enabled: false,
     unlimited: true,
@@ -322,7 +323,7 @@ async function submit() {
       if (u) location.assign(u);
       return;
     }
-    if (a.provider !== "company" && !a.email.toLowerCase().endsWith("@" + a.provider + ".com"))
+    if (!["imap", "company"].includes(a.provider) && !a.email.toLowerCase().endsWith("@" + a.provider + ".com"))
       throw Error("邮箱地址与所选类型不符");
     await save("bind", a, "已连接邮箱");
     change(3);
@@ -730,8 +731,8 @@ onMounted(() => {
                 f.email = '';
               "
             >
-              <option v-if="standalone" value="imap">企业邮箱 / 自定义 IMAP</option>
-              <option v-if="state.companyEnabled" value="company">企业邮箱</option>
+              <option v-if="standalone || state.customImapEnabled" value="imap">企业邮箱 / 自定义 IMAP</option>
+              <option v-if="state.companyEnabled" value="company">企业邮箱（管理员预设）</option>
               <option value="qq">QQ 邮箱</option>
               <option value="163">网易 163</option>
               <option value="outlook">Outlook 个人版 / Microsoft 365</option>
@@ -750,11 +751,11 @@ onMounted(() => {
                 required
                 autocomplete="new-password"
             /></label>
-            <template v-if="standalone && f.provider==='imap'">
+            <template v-if="f.provider==='imap'">
               <label>IMAP 服务器 · TLS 993<input required v-model.trim="f.imap" placeholder="imap.example.com"></label>
               <label>SMTP 服务器<input required v-model.trim="f.smtp" placeholder="smtp.example.com"></label>
               <label>发送加密方式<select v-model.number="f.port"><option :value="465">TLS · 465</option><option :value="587">STARTTLS · 587</option></select></label>
-              <p>仅填写邮箱服务商提供的可信域名，收发均使用完整邮箱地址登录。</p>
+              <p>请填写服务商提供的可信域名。收发均使用完整邮箱地址和同一密码。{{ standalone ? "凭据加密保存在本机。" : "仅支持公网服务器，凭据加密保存在 MailFlow 服务器。" }}</p>
             </template>
             <p v-else-if="f.provider === 'company'">请输入完整的企业邮箱地址和邮箱密码或授权码。服务器会验证收发连接并加密保存凭据。</p>
             <p v-else-if="standalone">请先在邮箱设置中开启 IMAP 和 SMTP，输入客户端授权码。凭据仅加密保存在本机。</p>

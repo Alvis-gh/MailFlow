@@ -93,7 +93,6 @@ with open("/etc/nxl-hub.env", "x") as f:
     print("HUB_AUTH=accounts", file=f)
     print("HUB_ORIGIN=https://" + os.environ["SITE"], file=f)
     print("HUB_KEY=" + Fernet.generate_key().decode(), file=f)
-    print("HUB_DOMAINS=/etc/mailflow/domains.json", file=f)
 PY
 sudo stat -c '%U %a %n' /etc/nxl-hub.env
 ```
@@ -102,7 +101,9 @@ sudo stat -c '%U %a %n' /etc/nxl-hub.env
 
 ## 配置企业域名
 
-用下面的命令创建配置目录并打开编辑器。填写后保存退出。
+**默认可跳过本节。** 独立账号登录后选择「企业邮箱 / 自定义 IMAP」，每个邮箱独立填写服务商提供的收发主机，无需配置本机邮局、MAIL_HOST、MAIL_DOMAIN 或 HUB_DOMAINS。服务器仅允许自定义连接访问公网域名，收信使用 993 TLS，发信选择 465 TLS 或 587 STARTTLS。请在部署网络中限制服务进程访问内部服务及管理网段。
+
+如果要提供「企业邮箱（管理员预设）」快捷入口，在 /etc/nxl-hub.env 中增加 `HUB_DOMAINS=/etc/mailflow/domains.json`，再按下方步骤创建文件。预设只用于该入口，不限制自定义邮箱。已有预设邮箱的站点请保留原配置。
 
 ```bash
 sudo install -d -o root -g mailhub -m 750 /etc/mailflow
@@ -226,7 +227,7 @@ sudo nginx -t
 | 502 或进程反复重启 | 先检查本机 8766、依赖路径、环境文件、域名 JSON 格式和文件权限 |
 | 提交时报 403 | 检查 HTTPS 访问地址与 HUB_ORIGIN 是否完全一致，反向代理应保留 Origin 和 X-Hub |
 | 429 | 登录失败过多或触发 Nginx 限流，停止重试，等待五分钟 |
-| 未显示企业邮箱选项 | 检查 HUB_DOMAINS 文件是否非空，重启两个服务，重新登录 |
+| 未显示管理员预设选项 | 检查 HUB_DOMAINS 文件是否非空，重启两个服务，重新登录 |
 | 能登录，无法添加邮箱 | 核对域名后缀、授权码、IMAP/SMTP 开关、证书和出站端口。两个服务都要能验证凭据 |
 | 提示邮箱已有绑定 | 同一地址只能绑定给一个账号。核实归属后再处理，解绑会删除相关规则、索引和回复记录 |
 | 无自动回复 | 检查后台服务、账号启用状态、匹配条件、规则保存时间和限频。试运行不会发信 |

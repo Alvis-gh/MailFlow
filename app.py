@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from engine import address, match
 from providers import (
     COMPANIES,
+    custom_secret,
     INDEPENDENT,
     DOMAIN,
     HOST,
@@ -115,6 +116,9 @@ def save(c, u, email, kind, secret):
 
 class Auth(BaseModel):
     provider: str | None = None
+    imap: str = Field(default="", max_length=253)
+    smtp: str = Field(default="", max_length=253)
+    port: int = 465
     email: str = Field(max_length=254)
     password: str = Field(min_length=1, max_length=256)
 
@@ -199,6 +203,8 @@ def auth(req: Request, res: Response, d: Auth):
                 err(failure)
             kind = "corp"
             u = identity(e)
+        elif INDEPENDENT and d.provider == "imap":
+            kind = "imap"
         else:
             kind = "company" if domain in COMPANIES else {"qq.com": "qq", "163.com": "163"}.get(domain)
             if not kind or (d.provider is not None and d.provider != kind):
@@ -207,7 +213,14 @@ def auth(req: Request, res: Response, d: Auth):
             err(failure)
         if login:
             record_attempt(c, e)
-        a = dict(kind=kind, email=e, secret=seal(d.password))
+        if kind == "imap":
+            try:
+                secret = custom_secret(e, d.password, d.imap, d.smtp, d.port)
+            except ValueError as exc:
+                err(str(exc))
+        else:
+            secret = seal(d.password)
+        a = dict(kind=kind, email=e, secret=secret)
         try:
             with inbox(a):
                 pass
@@ -325,6 +338,7 @@ def state(req: Request):
 
         return dict(
             owner=u.split("|")[0],
+            customImapEnabled=INDEPENDENT,
             companyEnabled=bool(COMPANIES),
             accounts=boxes,
             ms=READY,
