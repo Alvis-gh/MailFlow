@@ -28,7 +28,7 @@ jobs:
           - os: ubuntu-24.04
             platform: Linux-x64
             args: --bundles deb,rpm,appimage
-          - os: macos-latest
+          - os: macos-15
             platform: macOS-arm64
             args: --config src-tauri/adhoc.json --bundles app,dmg
           - os: macos-15-intel
@@ -104,7 +104,7 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             app=src-tauri/target/release/bundle/macos/MailFlow.app
             codesign --verify --deep --strict "$app"
-            tar -czf "packages/MailFlow_${{ matrix.platform }}.app.tar.gz" -C "$(dirname "$app")" MailFlow.app
+            COPYFILE_DISABLE=1 tar --no-xattrs -czf "packages/MailFlow_${{ matrix.platform }}.app.tar.gz" -C "$(dirname "$app")" MailFlow.app
             "$app/Contents/MacOS/mailflow-engine" "$RUNNER_TEMP/mail.sqlite" </dev/null
           fi
           cd packages

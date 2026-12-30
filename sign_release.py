@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import json
 import subprocess
+import tarfile
 from urllib.parse import quote
 
 parser = argparse.ArgumentParser()
@@ -36,6 +37,16 @@ manifest = dict(version=version, notes=args.notes.read_text().strip(), platforms
 for name in platforms.values():
     if not (args.directory / name).is_file():
         raise SystemExit("Missing " + name)
+    if name.endswith(".app.tar.gz"):
+        # AppleDouble entries outside the app break the updater's root stripping.
+        with tarfile.open(args.directory / name, "r:gz") as archive:
+            entries = archive.getnames()
+            if "MailFlow.app/Contents/MacOS/mailflow" not in entries or any(
+                (entry != "MailFlow.app" and not entry.startswith("MailFlow.app/"))
+                or any(part.startswith("._") or part == ".." for part in Path(entry).parts)
+                for entry in entries
+            ):
+                raise SystemExit("Invalid Mac update archive: " + name)
 for target, name in platforms.items():
     path = args.directory / name
     subprocess.run(
