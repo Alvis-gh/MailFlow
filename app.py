@@ -114,6 +114,7 @@ def save(c, u, email, kind, secret):
 
 
 class Auth(BaseModel):
+    provider: str | None = None
     email: str = Field(max_length=254)
     password: str = Field(min_length=1, max_length=256)
 
@@ -187,23 +188,23 @@ def auth(req: Request, res: Response, d: Auth):
     if login and INDEPENDENT:
         return independent_login(req, res, d)
     e = d.email.strip().lower()
-    domain = e.split("@")[-1]
-    kind = {"qq.com": "qq", "163.com": "163"}.get(domain)
-    if domain in COMPANIES:
-        kind = "company"
-    if not INDEPENDENT and domain == DOMAIN:
-        kind = "corp"
-    if (
-        not address(e)
-        or not kind
-        or login != (kind == "corp")
-        or re.search(r"[\r\n\0]", d.password)
-    ):
-        err("请检查邮箱地址和邮箱类型")
+    failure = "登录失败，请检查密码、授权码和 IMAP/SMTP 服务" if login else "连接失败，请检查邮箱地址、密码或授权码及收发服务设置"
+    if not address(e) or re.search(r"[\r\n\0]", d.password):
+        err(failure)
     with db() as c:
-        u = identity(e) if login else user(c, req)
+        u = None if login else user(c, req)
+        domain = e.rsplit("@", 1)[1]
+        if login:
+            if domain != DOMAIN:
+                err(failure)
+            kind = "corp"
+            u = identity(e)
+        else:
+            kind = "company" if domain in COMPANIES else {"qq.com": "qq", "163.com": "163"}.get(domain)
+            if not kind or (d.provider is not None and d.provider != kind):
+                err(failure)
         if not u:
-            err("登录失败，请检查密码、授权码和 IMAP/SMTP 服务")
+            err(failure)
         if login:
             record_attempt(c, e)
         a = dict(kind=kind, email=e, secret=seal(d.password))
@@ -213,7 +214,7 @@ def auth(req: Request, res: Response, d: Auth):
             if not login:
                 send(a, c)
         except Exception:
-            err("登录失败，请检查密码、授权码和 IMAP/SMTP 服务", 400)
+            err(failure)
         with c.transaction():
             if login:
                 c.execute("delete from attempts where email=%s", (e,))
@@ -324,7 +325,7 @@ def state(req: Request):
 
         return dict(
             owner=u.split("|")[0],
-            domains=sorted(COMPANIES),
+            companyEnabled=bool(COMPANIES),
             accounts=boxes,
             ms=READY,
             messages=recent("messages", "t.id,aid,sender,subject,received", "received"),

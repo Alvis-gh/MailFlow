@@ -58,7 +58,6 @@ const state = ref<any>(),
   busy = ref(false),
   filter = ref(""),
   result = ref(""),
-  install = ref<any>(),
   ready = ref(false);
 const user = ref(""),
   pwd = ref(""),
@@ -288,7 +287,7 @@ function open(name, data: any = {}) {
   modal.value = name;
   f.value = {
     aid: select.value || accounts.value[0]?.id,
-    provider: state.value?.domains?.length ? "company" : "qq", port:465,
+    provider: state.value?.companyEnabled ? "company" : "qq", port:465,
     priority: 10,
     enabled: false,
     unlimited: true,
@@ -323,10 +322,7 @@ async function submit() {
       if (u) location.assign(u);
       return;
     }
-    if (a.provider === "company") {
-      if (!state.value.domains.includes(a.email.toLowerCase().split("@").pop()))
-        throw Error("此企业域名尚未接入，请联系管理员");
-    } else if (!a.email.toLowerCase().endsWith("@" + a.provider + ".com"))
+    if (a.provider !== "company" && !a.email.toLowerCase().endsWith("@" + a.provider + ".com"))
       throw Error("邮箱地址与所选类型不符");
     await save("bind", a, "已连接邮箱");
     change(3);
@@ -402,10 +398,6 @@ onMounted(() => {
     window.addEventListener("mailflow:saved", () => notice("附件已保存到下载文件夹"));
     window.addEventListener("mailflow:failed", () => notice("下载失败，请检查下载目录或改用网页版"));
   }
-  window.addEventListener("beforeinstallprompt", (e) => {
-    e.preventDefault();
-    install.value = e;
-  });
   const legacy = /^#mail\/(\d+)$/.exec(location.hash);
   if (legacy) {
     history.replaceState(null, "", location.pathname + location.search);
@@ -525,9 +517,11 @@ onMounted(() => {
         aria-label="深色模式" :aria-pressed="night" @click="theme(!night)">
         <Sun v-if="night" /><Moon v-else /><span>{{night ? '浅色模式':'深色模式'}}</span>
       </button>
-      <button v-if="install" title="安装到桌面" @click="install.prompt()">
-        <Download /><span>安装应用</span>
-      </button>
+      <a v-if="!desktop && !standalone" class="downloadApp"
+        href="https://github.com/Alvis-gh/MailFlow/releases/latest"
+        target="_blank" rel="noopener noreferrer" title="下载桌面版" aria-label="下载桌面版">
+        <Download /><span>下载桌面版</span>
+      </a>
       <button :title="standalone ? '锁定本机并暂停自动回复' : '退出登录'" @click="act(logout)"><LogOut /><span>{{standalone?'锁定本机':'退出登录'}}</span></button>
     </nav>
     <aside v-if="page !== 0">
@@ -737,7 +731,7 @@ onMounted(() => {
               "
             >
               <option v-if="standalone" value="imap">企业邮箱 / 自定义 IMAP</option>
-              <option v-if="state.domains?.length" value="company">企业邮箱</option>
+              <option v-if="state.companyEnabled" value="company">企业邮箱</option>
               <option value="qq">QQ 邮箱</option>
               <option value="163">网易 163</option>
               <option value="outlook">Outlook 个人版 / Microsoft 365</option>
@@ -762,7 +756,7 @@ onMounted(() => {
               <label>发送加密方式<select v-model.number="f.port"><option :value="465">TLS · 465</option><option :value="587">STARTTLS · 587</option></select></label>
               <p>仅填写邮箱服务商提供的可信域名，收发均使用完整邮箱地址登录。</p>
             </template>
-            <p v-else-if="f.provider === 'company'">支持 {{ state.domains.join("、") }}。请填写完整邮箱地址及邮箱服务商提供的密码或授权码。服务器会加密保存邮箱凭据，验证收发连接。</p>
+            <p v-else-if="f.provider === 'company'">请输入完整的企业邮箱地址和邮箱密码或授权码。服务器会验证收发连接并加密保存凭据。</p>
             <p v-else-if="standalone">请先在邮箱设置中开启 IMAP 和 SMTP，输入客户端授权码。凭据仅加密保存在本机。</p>
             <p v-else>
               在原邮箱设置中启用
