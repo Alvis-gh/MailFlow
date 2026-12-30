@@ -42,6 +42,14 @@ class Rules(unittest.TestCase):
         )
         self.assertIsNone(match([self.r], "a@example.org", "其他", 50))
 
+    def test_no_expiration(self):
+        rule = dict(self.r, start=60, end=None)
+        for t in [60, 4102444800, 7258118400]:
+            self.assertEqual(match([rule], "a@example.org", "报价", t), rule)
+        self.assertIsNone(match([rule], "a@example.org", "报价", 59))
+        rule["enabled"] = False
+        self.assertIsNone(match([rule], "a@example.org", "报价", 70))
+
     def test_prevention(self):
         self.assertFalse(guard(self.m, set()))
         self.assertTrue(guard(self.m, {"client@example.org"}))

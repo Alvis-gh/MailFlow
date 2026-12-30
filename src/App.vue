@@ -230,6 +230,7 @@ function open(name, data: any = {}) {
     provider: "qq",
     priority: 10,
     enabled: false,
+    unlimited: true,
     keyword: "",
     subject: "",
     ...data,
@@ -276,7 +277,7 @@ async function submit() {
     await save(i + "/rule", {
       ...a,
       start: a.from ? Date.parse(a.from) / 1000 : 0,
-      end: a.until ? Date.parse(a.until) / 1000 : 4102444800,
+      end: a.unlimited ? null : Date.parse(a.until) / 1000,
     });
   }
 }
@@ -290,7 +291,8 @@ function edit(r) {
   open("编辑规则", {
     ...r,
     from: dt(r.start),
-    until: r.end === 4102444800 ? "" : dt(r.end),
+    unlimited: r.end === null,
+    until: dt(r.end),
   });
 }
 async function login() {
@@ -523,6 +525,7 @@ onMounted(() => {
             ><div class="badge">{{ r.priority }}</div>
             <div class="grow">
               <b>{{ r.name }}</b>
+              <small v-if="r.end === null"> · 不限时长</small>
               <p>
                 {{ box(r.aid)?.email }} · 来自 {{ r.target }}
                 {{ r.keyword ? " · 主题含「" + r.keyword + "」" : "" }}
@@ -702,13 +705,22 @@ onMounted(() => {
             </label>
             <div class="pair">
               <label
-                >开始时间（可选）<input
+                >开始时间（可选）<input type="datetime-local" v-model="f.from"
+              /></label>
+              <label v-if="!f.unlimited"
+                >结束时间<input
                   type="datetime-local"
-                  v-model="f.from" /></label
-              ><label
-                >结束时间（可选）<input type="datetime-local" v-model="f.until"
+                  v-model="f.until"
+                  required
+                  :min="f.from || undefined"
               /></label>
             </div>
+            <label class="inline"
+              ><input
+                type="checkbox"
+                v-model="f.unlimited"
+              />不限时长，启用后持续生效，直到手动停用</label
+            >
             <label class="inline"
               ><input
                 type="checkbox"

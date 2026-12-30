@@ -309,7 +309,7 @@ class Rule(BaseModel):
     priority: int = Field(ge=1, le=999)
     enabled: bool = False
     start: int = 0
-    end: int = 4102444800
+    end: int | None = None
 
 
 @app.post("/api/{i}/rule")
@@ -321,7 +321,7 @@ def put(i: int, d: Rule, req: Request):
             not address("a" + t if t.startswith("@") else t)
             or not d.body.strip()
             or not d.name.strip()
-            or d.start >= d.end
+            or (d.end is not None and d.start >= d.end)
         ):
             err("检查地址、回复内容或生效时间")
         if t == a["email"]:

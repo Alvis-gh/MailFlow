@@ -12,7 +12,9 @@ def address(v):
 def match(rules, sender, subject, now=None):
     now = time.time() if now is None else now
     for r in sorted(rules, key=lambda x: (x["priority"], x["id"])):
-        if not r["enabled"] or not r["start"] <= now < r["end"]:
+        if not r["enabled"] or now < r["start"]:
+            continue
+        if r["end"] is not None and now >= r["end"]:
             continue
         if r["target"] not in (sender, "@" + sender.rsplit("@", 1)[-1]):
             continue
