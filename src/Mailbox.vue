@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { messageParts } from "./links.mjs";
 import { mergePages } from "./merge.mjs";
 import { nextTick, ref, computed, onMounted, onUnmounted, watch } from "vue";
 import {
@@ -53,6 +54,9 @@ const folder = ref(props.initial || "inbox"),
   unread = ref(false),
   reverse = ref(false),
   copied = ref(false);
+const parts = computed(() =>
+  messageParts(body.value || "（无可显示的纯文本正文）"),
+);
 const outgoing = computed(() => ["sentitems", "drafts"].includes(folder.value));
 const title = computed(() => folders.find((x) => x[0] === folder.value)?.[1]);
 const visible = computed(() => {
@@ -539,7 +543,9 @@ onUnmounted(() => {
           <p v-else-if="problem">
             {{ problem }}<button @click="show(picked)">重试</button>
           </p>
-          <pre v-else>{{ body || "（无可显示的纯文本正文）" }}</pre>
+          <pre
+            v-else
+          ><template v-for="(part,index) in parts" :key="index"><a v-if="part.href" class="bodyLink" :href="part.href" :title="part.href" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{{part.text}}<bdi v-if="part.named">{{part.host}}</bdi></a><template v-else>{{part.text}}</template></template></pre>
         </div>
       </div>
       <div v-else class="note"><MailOpen />选择一封邮件阅读</div>
@@ -707,6 +713,31 @@ onUnmounted(() => {
   margin-bottom: 15px;
   line-height: 1.9;
   font-size: 13px;
+}
+.bodyLink {
+  color: #145ec5;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #98bcec;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.bodyLink:hover,
+.bodyLink:focus-visible {
+  color: #003e97;
+  text-decoration-color: currentColor;
+}
+.bodyLink bdi {
+  margin: 0 0.4em;
+  font-size: 0.8em;
+  color: #526881;
+  background: #eff4fa;
+  border-radius: 4px;
+  padding: 2px 5px;
+  direction: ltr;
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: baseline;
 }
 .paper pre {
   white-space: pre-wrap;
