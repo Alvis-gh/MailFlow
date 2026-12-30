@@ -112,7 +112,7 @@ const rows = computed(() => {
   ][page.value];
   return list.filter(
     (v) =>
-      (!select.value || v.aid === select.value || page.value === 3) &&
+      (!select.value || (page.value === 3 ? v.id : v.aid) === select.value) &&
       [v.sender, v.name, v.subject, v.target, v.keyword, v.email]
         .join(" ")
         .toLowerCase()
@@ -397,7 +397,8 @@ onMounted(() => {
           :key="a.id"
           :class="{ on: select === a.id }"
           :title="a.email"
-          @click="enter(a.id)"
+          :aria-pressed="select === a.id"
+          @click="select = a.id"
         >
           <i :class="{ ok: a.status === '正常' }"></i><span>{{ a.email }}</span
           ><b v-if="counts[a.id] != null" style="color: #2879ef"
@@ -452,7 +453,7 @@ onMounted(() => {
         </div>
       </div>
       <div class="toolbar">
-        <select v-if="page !== 3" v-model="select">
+        <select v-model="select" aria-label="筛选邮箱">
           <option :value="0">全部邮箱</option>
           <option v-for="a in accounts" :value="a.id">{{ a.email }}</option>
         </select>
@@ -524,13 +525,14 @@ onMounted(() => {
           >
           <template v-else
             ><div class="grow">
-              <button class="openbox" @click="enter(r.id)">
-                {{ r.email }} <ChevronRight />
+              <button class="openbox" @click="select = r.id">
+                {{ r.email }}
               </button>
               <p>
                 {{ names[r.kind] }} · {{ r.status }} · {{ local(r.checked) }}
               </p>
             </div>
+            <button @click="enter(r.id)">打开收件箱<ChevronRight /></button>
             <button
               v-if="r.kind === 'outlook'"
               :disabled="busy"
