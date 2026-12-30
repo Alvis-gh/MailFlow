@@ -1,4 +1,4 @@
-name: Copy verified AppImage to release draft
+name: Copy verified desktop packages to release draft
 on:
   workflow_dispatch:
     inputs:
@@ -9,7 +9,7 @@ on:
         description: Existing draft version tag
         required: true
       sha256:
-        description: Expected AppImage SHA256
+        description: Expected SHA256 of the combined SHA256SUMS file
         required: true
 permissions:
   actions: read
@@ -34,8 +34,22 @@ jobs:
           [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
           source=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq 'select(.conclusion=="success" and .head_branch=="main" and .event=="push" and .path==".github/workflows/desktop.yml") | .head_sha')
           [[ "$source" == "$commit" ]]
-          gh run download "$RUN_ID" -n MailFlow-Linux-x64
-          file="MailFlow_${TAG#v}_amd64.AppImage"
-          [[ -f "$file" && ! -L "$file" ]]
-          echo "$DIGEST  $file" | sha256sum -c -
-          gh release upload "$TAG" "$file"
+          export LC_ALL=C
+          version=${TAG#v}
+          mkdir packages
+          for platform in macOS-arm64 Windows-x64 Linux-x64; do
+            gh run download "$RUN_ID" -n "MailFlow-$platform" -D "$platform"
+            case "$platform" in
+              macOS-arm64) files=("MailFlow_${version}_aarch64.dmg" MailFlow_macOS-arm64.app.tar.gz) ;;
+              Windows-x64) files=("MailFlow_${version}_x64-setup.exe" "MailFlow_${version}_x64_en-US.msi") ;;
+              Linux-x64) files=("MailFlow_${version}_amd64.AppImage" "MailFlow_${version}_amd64.deb" "MailFlow-$version-1.x86_64.rpm") ;;
+            esac
+            for file in "${files[@]}"; do
+              [[ -f "$platform/$file" && ! -L "$platform/$file" ]]
+              cp "$platform/$file" packages/
+            done
+          done
+          cd packages
+          sha256sum MailFlow* > SHA256SUMS
+          echo "$DIGEST  SHA256SUMS" | sha256sum -c -
+          gh release upload "$TAG" MailFlow* SHA256SUMS
