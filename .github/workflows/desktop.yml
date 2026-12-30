@@ -64,6 +64,7 @@ jobs:
       - name: Verify packages and write checksums
         shell: bash
         run: |
+          set -x
           mkdir packages
           case "$RUNNER_OS" in
             Windows) types="exe msi" ;;
@@ -72,12 +73,14 @@ jobs:
           esac
           for type in $types; do
             file=$(find src-tauri/target -type f -path "*/bundle/*/*.$type" -iname "mailflow*.$type" -print)
+            echo "$file"
             test -s "$file"
             cp "$file" packages/
           done
           if [ "$RUNNER_OS" = Linux ]; then
-            dpkg-deb --contents packages/*.deb | grep -E '/usr/bin/mailflow$'
-            rpm -qpl packages/*.rpm | grep -E '/usr/bin/mailflow$'
+            dpkg-deb -x packages/*.deb "$RUNNER_TEMP/deb-check"
+            test -x "$RUNNER_TEMP/deb-check/usr/bin/mailflow"
+            rpm -qpl packages/*.rpm | grep -E '(^|/)usr/bin/mailflow$'
             chmod +x packages/*.AppImage
             (cd packages && ./*.AppImage --appimage-extract >/dev/null)
             test -x packages/squashfs-root/usr/bin/mailflow
