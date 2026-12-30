@@ -1,6 +1,7 @@
 import email
 import imaplib
 import os
+from pathlib import Path
 import re
 import smtplib
 import ssl
@@ -32,13 +33,23 @@ HOST = os.environ["HUB_ORIGIN"]
 DOMAIN = os.environ["MAIL_DOMAIN"]
 MAIL = os.environ["MAIL_HOST"]
 SCOPES = ["User.Read", "Mail.Read", "Mail.Send"]
-READY = bool(os.getenv("MS_ID") and os.getenv("MS_SECRET"))
+
+
+def microsoft_credential():
+    thumbprint = os.getenv("MS_THUMBPRINT")
+    if not thumbprint:
+        return os.getenv("MS_SECRET")
+    key = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "ms-client.key"
+    return {"private_key": key.read_text(encoding="ascii"), "thumbprint": thumbprint}
+
+
+READY = bool(os.getenv("MS_ID") and microsoft_credential())
 
 
 def microsoft(cache):
     return msal.ConfidentialClientApplication(
         os.environ["MS_ID"],
-        client_credential=os.environ["MS_SECRET"],
+        client_credential=microsoft_credential(),
         token_cache=cache,
         authority="https://login.microsoftonline.com/common",
         timeout=12,
