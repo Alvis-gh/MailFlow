@@ -671,3 +671,27 @@ aside button.on:not(.primary) {
   .dock :is(button, .downloadApp) { width:auto; min-width:0; flex:1; }
   .dock :is(button, .downloadApp) span { font-size:clamp(9px,2.5vw,11px); }
 }
+
+.confirm-layer {
+  z-index: 12;
+}
+.confirm-layer .dialog {
+  width: min(440px, 100%);
+  max-height: 90vh;
+  background: var(--surface, white);
+  border-color: var(--edge, #e2e7f0);
+}
+.confirm-layer p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+  color: var(--muted, #526380);
+}
+.confirm-layer .flex {
+  margin-top: 22px;
+  justify-content: flex-end;
+}
+.confirm-layer button:not(.primary) {
+  background: var(--raised, white);
+  border-color: var(--edge, #dce2ee);
+}

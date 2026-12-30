@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import Attachments from "./Attachments.vue";
 import Mailbox from "./Mailbox.vue";
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, nextTick } from "vue";
 import {
   PanelLeftOpen,
   PanelLeftClose,
@@ -46,7 +46,49 @@ if (desktop) {
   try { night.value = localStorage.getItem("mailflow.desktop.theme") === "dark"; } catch {}
 }
 const authFeedback = ref("");
-const confirm = window.confirm.bind(window);
+// Embedded webviews may silently dismiss window.confirm.
+const question = ref<{
+  title: string;
+  detail: string;
+  action: string;
+  answer: (accepted: boolean) => void;
+} | null>(null);
+const cancelButton = ref<HTMLButtonElement>();
+const acceptButton = ref<HTMLButtonElement>();
+function ask(title: string, detail: string, action: string) {
+  const previous = document.activeElement as HTMLElement | null;
+  return new Promise<boolean>((resolve) => {
+    question.value = {
+      title, detail, action,
+      answer(accepted) {
+        question.value = null;
+        resolve(accepted);
+        nextTick(() => previous?.focus({ preventScroll: true }));
+      },
+    };
+    nextTick(() => cancelButton.value?.focus());
+  });
+}
+function confirmRule(rule) {
+  const scope = rule.target.startsWith("@") ? rule.target + " 的所有发件人" : rule.target;
+  const sender = box(rule.aid)?.email;
+  const files = rule.files?.length ? "\n每封回复将附带 " + rule.files.map(file => file.name).join("、") : "";
+  return ask(
+    "启用自动回复？",
+    `${sender} 将由${standalone ? "本机" : "服务器"}自动回复来自 ${scope} 的新邮件。` +
+      (rule.keyword ? "仅匹配主题包含「" + rule.keyword + "」的邮件。" : "不限主题。") +
+      files + "\n请确认回复内容和附件适合这些收件人，并停用其他平台上的重复规则。",
+    "确认启用",
+  );
+}
+async function removeRule(rule) {
+  if (await ask("删除规则？", "将删除「" + rule.name + "」和它的附件。", "确认删除"))
+    await save(rule.aid + "/remove/" + rule.id, {}, "已删除");
+}
+async function disconnect(account) {
+  if (await ask("解除邮箱绑定？", account.email + " 在 MailFlow 中的规则、索引和回复记录将被删除。原邮箱不受影响。", "确认解绑"))
+    await save(account.id + "/disconnect", {}, "已解绑");
+}
 const pages = ["收件箱", "自动回复", "回复记录", "我的邮箱"],
   icons = [Inbox, Workflow, History, Settings2];
 const state = ref<any>(),
@@ -215,6 +257,7 @@ async function api(path, data?: any) {
     cache: "no-store",
   });
   if (r.status === 401) {
+    question.value?.answer(false);
     selections.value = pages.map(() => 0);
     state.value = null;
     if (desktop) document.title = "MailFlow · 0 封未读";
@@ -335,11 +378,7 @@ async function submit() {
   } else if (modal.value === "写邮件") {
     await save(i + "/send", a, "已提交发送");
   } else {
-    if (
-      a.enabled &&
-      !confirm("启用后，符合条件的新邮件会自动收到此回复。确认启用？")
-    )
-      return;
+    if (a.enabled && !(await confirmRule(a))) return;
     await save(i + "/rule", {
       ...a,
       start: a.from ? Date.parse(a.from) / 1000 : 0,
@@ -367,13 +406,7 @@ async function login() {
   await load();
 }
 async function toggle(r) {
-  if (
-    !r.enabled &&
-    !confirm(
-      standalone ? "自动回复将由本机发送。请先停用服务器和原邮箱的重复规则。" : "自动回复将由服务器发送。请确认原邮箱没有重复规则，且正文不含敏感信息。",
-    )
-  )
-    return;
+  if (!r.enabled && !(await confirmRule(r))) return;
   await save(r.aid + "/rule", { ...r, enabled: !r.enabled });
 }
 async function logout() {
@@ -498,7 +531,7 @@ onMounted(() => {
       </footer>
     </section>
   </main>
-  <div v-else class="shell">
+  <div v-else class="shell" :inert="question ? true : undefined">
     <nav class="dock" :class="{ expanded }" aria-label="主导航">
       <div class="dockBrand"><img src="/icon192.png" alt="MailFlow" /><strong>MailFlow</strong></div>
       <button class="dockSwitch" :aria-expanded="expanded" :aria-label="expanded?'收起侧边栏':'展开侧边栏'"
@@ -650,10 +683,7 @@ onMounted(() => {
               <button title="编辑" @click="edit(r)"><Pencil /></button
               ><button
                 title="删除"
-                @click="
-                  confirm('删除这条规则？') &&
-                  act(() => save(r.aid + '/remove/' + r.id, {}, '已删除'))
-                "
+                @click="act(() => removeRule(r))"
               >
                 <Trash2 />
               </button></div
@@ -687,11 +717,7 @@ onMounted(() => {
             </button>
             <button
               v-if="r.kind !== 'corp'"
-              @click="
-                confirm(
-                  '解除绑定会删除平台内此邮箱的规则、索引和回复记录，原邮箱不受影响。确认解绑？',
-                ) && act(() => save(r.id + '/disconnect', {}, '已解绑'))
-              "
+              @click="act(() => disconnect(r))"
             >
               解绑
             </button></template
@@ -894,5 +920,20 @@ onMounted(() => {
         </button>
       </form>
     </div>
+  </div>
+  <div v-if="question" class="overlay confirm-layer"
+    @keydown.esc.prevent="question.answer(false)"
+    @keydown.tab.prevent="($event.target === cancelButton ? acceptButton : cancelButton)?.focus()">
+    <section class="dialog" role="alertdialog" aria-modal="true"
+      aria-labelledby="confirm-title" aria-describedby="confirm-detail">
+      <h2 id="confirm-title">{{ question.title }}</h2>
+      <p id="confirm-detail">{{ question.detail }}</p>
+      <div class="flex">
+        <button ref="cancelButton" type="button" @click="question.answer(false)">取消</button>
+        <button ref="acceptButton" type="button" class="primary" @click="question.answer(true)">
+          {{ question.action }}
+        </button>
+      </div>
+    </section>
   </div>
 </template>
