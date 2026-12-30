@@ -7,7 +7,7 @@ from email.utils import parseaddr
 
 from app import db, identity, rules
 from engine import guard, match
-from providers import headers, reveal, send
+from providers import DOMAIN, headers, reveal, send
 
 
 def sieve(a):
@@ -70,6 +70,9 @@ def process(c, a, rid, ts, m):
                     "select email from accounts where owner=%s", (a["owner"],)
                 )
             },
+            outlook_recipient=a["email"] if a["kind"] == "outlook" else "",
+            corporate_domain=DOMAIN,
+            target=r["target"],
         )
         if not reason and a["kind"] == "corp" and sieve(a):
             reason = "原网页邮箱规则已启用"
