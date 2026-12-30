@@ -1,0 +1,160 @@
+use super::{config, show};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, WebviewWindow};
+
+pub struct Engine {
+    child: Child,
+    reader: BufReader<ChildStdout>,
+}
+
+pub static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
+const FAILED: &str = "本地邮件组件未响应，请重新启动 MailFlow";
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.child.stdin.take();
+        let _ = self.child.wait();
+    }
+}
+
+impl Engine {
+    fn start(app: &AppHandle) -> Result<Self, String> {
+        let path = std::env::current_exe()
+            .map_err(|_| FAILED)?
+            .with_file_name(format!("mailflow-engine{}", std::env::consts::EXE_SUFFIX));
+        let mut cmd = Command::new(path);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let mut child = cmd
+            .arg(config(app).map_err(|_| FAILED)?.join("mail.sqlite"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "无法启动本机邮件组件，请检查安装包")?;
+        let reader = BufReader::new(child.stdout.take().ok_or(FAILED)?);
+        Ok(Self { child, reader })
+    }
+    fn request(&mut self, path: &str, data: Value) -> Result<Value, String> {
+        let input = self.child.stdin.as_mut().ok_or(FAILED)?;
+        writeln!(input, "{}", json!({"path":path,"data":data})).map_err(|_| FAILED)?;
+        input.flush().map_err(|_| FAILED)?;
+        let mut response = String::new();
+        self.reader.read_line(&mut response).map_err(|_| FAILED)?;
+        serde_json::from_str(&response).map_err(|_| FAILED.to_string())
+    }
+}
+
+pub fn active(app: &AppHandle) -> bool {
+    config(app).is_ok_and(|dir| dir.join("local").exists())
+}
+
+#[tauri::command]
+pub fn mode_info(window: WebviewWindow) -> Value {
+    if window.label() != "setup" {
+        return Value::Null;
+    }
+    let app = window.app_handle();
+    json!({"local":active(app),"exists":config(app).is_ok_and(|p|p.join("mail.sqlite").exists()),
+           "running":app.get_webview_window("local").is_some()})
+}
+
+#[tauri::command]
+pub async fn local_api(window: WebviewWindow, path: String, data: Value) -> Result<Value, String> {
+    if !(window.label() == "local" || window.label().starts_with("write-local-"))
+        || path == "unlock"
+    {
+        return Err("仅限本地邮箱窗口".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        ENGINE
+            .lock()
+            .map_err(|_| FAILED)?
+            .as_mut()
+            .ok_or(FAILED)?
+            .request(&path, data)
+    })
+    .await
+    .map_err(|_| FAILED)?
+}
+
+pub fn check_write(app: &AppHandle) -> Result<(), String> {
+    if app
+        .webview_windows()
+        .keys()
+        .any(|k| k.starts_with("write-"))
+    {
+        return Err("请先关闭独立写信窗口".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn start_local(
+    window: WebviewWindow,
+    password: String,
+    create: bool,
+) -> Result<(), String> {
+    if window.label() != "setup" {
+        return Err("请从本地设置连接".into());
+    }
+    let app = window.app_handle().clone();
+    if let Some(w) = app.get_webview_window("local") {
+        show(w);
+        let _ = window.hide();
+        return Ok(());
+    }
+    check_write(&app)?;
+    let h = app.clone();
+    let engine = tauri::async_runtime::spawn_blocking(move || -> Result<Engine, String> {
+        let mut engine = Engine::start(&h)?;
+        let r = engine.request("unlock", json!({"password":password,"create":create}))?;
+        if r["value"] != true {
+            return Err(r["error"].as_str().unwrap_or(FAILED).to_owned());
+        }
+        Ok(engine)
+    })
+    .await
+    .map_err(|_| FAILED)??;
+    check_write(&app)?;
+    let dir = config(&app).map_err(|_| FAILED)?;
+    std::fs::write(dir.join("local"), "1").map_err(|_| FAILED)?;
+    *ENGINE.lock().map_err(|_| FAILED)? = Some(engine);
+    if super::build_window(&app, None, "local").is_err() {
+        stop(&app)?;
+        return Err("无法打开本地邮箱".into());
+    }
+    if let Some(w) = app.get_webview_window("mail") {
+        let _ = w.destroy();
+    }
+    let _ = window.hide();
+    Ok(())
+}
+
+pub fn stop(app: &AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("local") {
+        w.destroy().map_err(|_| FAILED)?;
+    }
+    let old = ENGINE.lock().map_err(|_| FAILED)?.take();
+    drop(old);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn lock_local(window: WebviewWindow) -> Result<(), String> {
+    if window.label() != "local" {
+        return Err(FAILED.into());
+    }
+    let app = window.app_handle().clone();
+    check_write(&app)?;
+    if let Some(w) = app.get_webview_window("setup") {
+        show(w);
+    }
+    stop(&app)
+}

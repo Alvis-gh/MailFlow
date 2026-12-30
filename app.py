@@ -33,7 +33,15 @@ from providers import (
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
-def db():
+class LocalRequest:
+    """Only constructed in the desktop subprocess, never from HTTP fields."""
+    def __init__(self, store):
+        self.store = store
+
+
+def db(req=None):
+    if isinstance(req, LocalRequest):
+        return req.store()
     return connect("dbname=mailhub", row_factory=dict_row, autocommit=True)
 
 
@@ -68,6 +76,8 @@ def identity(email):
 
 
 def user(c, req):
+    if isinstance(req, LocalRequest):
+        return "local"
     s = c.execute(
         "select owner from sessions where sid=%s and expires>%s",
         (sid(req), time.time()),
@@ -250,7 +260,7 @@ def rules(c, i):
 
 @app.get("/api/state")
 def state(req: Request):
-    with db() as c:
+    with db(req) as c:
         u = user(c, req)
         boxes = c.execute(
             "select id,email,kind,status,checked from accounts where owner=%s order by id",
@@ -276,7 +286,7 @@ def state(req: Request):
 
 @app.post("/api/{i}/disconnect")
 def disconnect(i: int, req: Request):
-    with db() as c:
+    with db(req) as c:
         u = user(c, req)
         if account(c, u, i)["kind"] == "corp":
             err("主账号不可解绑")
@@ -314,7 +324,7 @@ class Rule(BaseModel):
 
 @app.post("/api/{i}/rule")
 def put(i: int, d: Rule, req: Request):
-    with db() as c:
+    with db(req) as c:
         a = account(c, user(c, req), i)
         t = d.target.strip().lower()
         if (
@@ -350,7 +360,7 @@ def put(i: int, d: Rule, req: Request):
 
 @app.post("/api/{i}/remove/{rid}")
 def remove(i: int, rid: int, req: Request):
-    with db() as c:
+    with db(req) as c:
         account(c, user(c, req), i)
         c.execute("delete from rules where aid=%s and id=%s", (i, rid))
     return True
@@ -365,7 +375,7 @@ class Letter(BaseModel):
 
 @app.post("/api/{i}/preview")
 def preview(i: int, req: Request, d: Letter):
-    with db() as c:
+    with db(req) as c:
         account(c, user(c, req), i)
         if not address(d.to.lower()):
             err("请输入完整发件地址")
@@ -374,7 +384,7 @@ def preview(i: int, req: Request, d: Letter):
 
 @app.post("/api/{i}/send")
 def compose(i: int, req: Request, d: Letter):
-    with db() as c:
+    with db(req) as c:
         a = account(c, user(c, req), i)
         if (
             not address(d.to.lower())
@@ -392,7 +402,7 @@ def compose(i: int, req: Request, d: Letter):
 
 @app.get("/api/{i}/read/{key}")
 def detail(i: int, key: int, req: Request):
-    with db() as c:
+    with db(req) as c:
         a = account(c, user(c, req), i)
         row = c.execute(
             "select remoteid from messages where aid=%s and id=%s", (i, key)
@@ -407,7 +417,7 @@ def detail(i: int, key: int, req: Request):
 
 @app.post("/api/{i}/sync")
 def refresh(i: int, req: Request):
-    with db() as c:
+    with db(req) as c:
         account(c, user(c, req), i)
         c.execute("update accounts set checked=0,status='等待同步' where id=%s", (i,))
     return True
@@ -427,7 +437,7 @@ def browse(i: int, d: FolderRequest, req: Request):
 
     if d.folder not in FOLDERS:
         err()
-    with db() as c:
+    with db(req) as c:
         a = account(c, user(c, req), i)
         try:
             if not d.key:
@@ -455,7 +465,7 @@ def browse(i: int, d: FolderRequest, req: Request):
 def unread_count(i: int, req: Request):
     from providers import inbox_unread
 
-    with db() as c:
+    with db(req) as c:
         a = account(c, user(c, req), i)
         try:
             return inbox_unread(a, c)
@@ -469,7 +479,7 @@ def seen(i: int, d: FolderRequest, req: Request):
 
     if d.folder not in FOLDERS:
         err()
-    with db() as c:
+    with db(req) as c:
         a = account(c, user(c, req), i)
         pattern = r"[a-zA-Z0-9_+=/-]+" if a["kind"] == "outlook" else r"[0-9]+:[1-9][0-9]*"
         if not re.fullmatch(pattern, d.key):

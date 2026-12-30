@@ -1,13 +1,14 @@
 {
   "name": "mailflow",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "",
   "scripts": {
     "test": "python3 -m unittest test_engine",
     "build": "vite build",
     "dev": "vite",
     "desktop": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:build": "tauri build",
+    "build:local": "vite build --base=/client/ --outDir desktop/client"
   },
   "keywords": [],
   "author": "",

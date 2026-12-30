@@ -3,6 +3,8 @@ import Attachments from "./Attachments.vue";
 import Mailbox from "./Mailbox.vue";
 import { ref, computed, onMounted } from "vue";
 import {
+  PanelLeftOpen,
+  PanelLeftClose,
   Moon,
   Sun,
   Inbox,
@@ -24,7 +26,15 @@ import {
   Cloud,
   Search,
 } from "lucide-vue-next";
+const standalone = Boolean((window as any).__MAILFLOW_LOCAL__);
+const native = (window as any).__TAURI_INTERNALS__;
 const desktop = Boolean((window as any).__MAILFLOW_DESKTOP__);
+const expanded = ref(false);
+try { expanded.value = localStorage.getItem("mailflow.sidebar") === "wide"; } catch {}
+function toggleSidebar() {
+  expanded.value = !expanded.value;
+  try { localStorage.setItem("mailflow.sidebar", expanded.value ? "wide" : "compact"); } catch {}
+}
 const night = ref(false);
 function theme(dark: boolean) {
   night.value = dark;
@@ -53,6 +63,7 @@ const user = ref(""),
   pwd = ref(""),
   consent = ref(false);
 const names = {
+  imap: "自定义邮箱",
   corp: "企业邮箱",
   qq: "QQ 邮箱",
   "163": "网易 163",
@@ -110,6 +121,10 @@ function markRead(m, folder) {
   return marking.get(key);
 }
 function reconnect(id) {
+  if (standalone) {
+    open("添加邮箱", {provider:"outlook", expected:box(id).email});
+    return;
+  }
   act(async () => {
     const url = await api("microsoft?reconnect=" + id, {});
     if (url) location.assign(url);
@@ -119,6 +134,7 @@ const box = (id: number) => accounts.value.find((a) => a.id === id);
 // Separate keys keep a change in one tab from overwriting other page filters.
 const pageKeys = ["inbox", "rules", "history", "accounts"];
 function selectionKey(index: number) {
+  if (standalone) return "mailflow.local." + pageKeys[index];
   const owner = accounts.value.find((a) => a.kind === "corp");
   return owner ? "mailflow.mailbox." + owner.id + "." + pageKeys[index] : "";
 }
@@ -180,6 +196,16 @@ function notice(s) {
   }, 5000);
 }
 async function api(path, data?: any) {
+  if (standalone) {
+    const result = await native.invoke("local_api", {path, data:data ?? {}})
+      .catch((e) => {throw Error(String(e))});
+    if (result.error) throw Object.assign(Error(result.error), {status:result.status});
+    if (data?.attachment != null) {
+      const bytes=Uint8Array.from(atob(result.value), ch=>ch.charCodeAt(0));
+      return new Blob([bytes], {type:"application/octet-stream"});
+    }
+    return result.value;
+  }
   const r = await fetch("/api/" + path, {
     method: data ? "POST" : "GET",
     headers: { "X-Hub": "1", "Content-Type": "application/json" },
@@ -215,7 +241,12 @@ async function load() {
     state.value = data;
     if (firstLoad && desktop) document.documentElement.classList.toggle("night", night.value);
     restoreSelections(firstLoad);
-    if (firstLoad && desktop && location.hash === "#compose") {
+    if (firstLoad && standalone && !data.accounts.length) {
+      change(3);
+      open("添加邮箱");
+    } else if (firstLoad && standalone && (window as any).__MAILFLOW_WRITE__) {
+      open("写邮件");
+    } else if (firstLoad && desktop && location.hash === "#compose") {
       history.replaceState(null, "", "/");
       open("写邮件");
     }
@@ -249,11 +280,12 @@ function change(n: number) {
   filter.value = "";
 }
 function open(name, data: any = {}) {
+  if(standalone && !accounts.value.length) name="添加邮箱";
   result.value = "";
   modal.value = name;
   f.value = {
     aid: select.value || accounts.value[0]?.id,
-    provider: "qq",
+    provider: "qq", port:465,
     priority: 10,
     enabled: false,
     unlimited: true,
@@ -278,6 +310,11 @@ async function submit() {
   const a = f.value,
     i = a.aid;
   if (modal.value === "添加邮箱") {
+    if(standalone){
+      await save("bind",a,"已连接本地邮箱");
+      change(0);
+      return;
+    }
     if (a.provider === "outlook") {
       let u = await api("microsoft", {});
       if (u) location.assign(u);
@@ -330,13 +367,17 @@ async function toggle(r) {
   if (
     !r.enabled &&
     !confirm(
-      "自动回复将由服务器发送。请确认原邮箱没有重复规则，且正文不含敏感信息。",
+      standalone ? "自动回复将由本机发送。请先停用服务器和原邮箱的重复规则。" : "自动回复将由服务器发送。请确认原邮箱没有重复规则，且正文不含敏感信息。",
     )
   )
     return;
   await save(r.aid + "/rule", { ...r, enabled: !r.enabled });
 }
 async function logout() {
+  if(standalone){
+    try {await native.invoke("lock_local")} catch(e){notice(String(e))}
+    return;
+  }
   await api("logout", {});
   location.replace("/");
 }
@@ -386,7 +427,12 @@ onMounted(() => {
     <button @click="authFeedback = ''" aria-label="关闭授权提示"><X /></button>
   </div>
   <div class="toast" role="status" v-if="msg">{{ msg }}</div>
-  <main v-if="!state" class="login">
+  <main v-if="standalone && !state" class="login"><div class="auth">
+      <strong class="brand"><img src="/icon192.png" />MailFlow</strong>
+      <h1>本地独立模式</h1><p>正在打开本机邮箱…</p>
+      <button v-if="!busy" @click="act(load)">重试</button>
+    </div></main>
+  <main v-else-if="!state" class="login">
     <div class="auth">
       <strong class="brand"><img src="/icon192.png" />MailFlow</strong>
       <h1>登录邮箱中心</h1>
@@ -437,12 +483,16 @@ onMounted(() => {
     </section>
   </main>
   <div v-else class="shell">
-    <div class="dock">
-      <img src="/icon192.png" alt="MailFlow" />
+    <nav class="dock" :class="{ expanded }" aria-label="主导航">
+      <div class="dockBrand"><img src="/icon192.png" alt="MailFlow" /><strong>MailFlow</strong></div>
+      <button class="dockSwitch" :aria-expanded="expanded" :aria-label="expanded?'收起侧边栏':'展开侧边栏'"
+        :title="expanded?'收起侧边栏':'展开侧边栏'" @click="toggleSidebar">
+        <PanelLeftClose v-if="expanded"/><PanelLeftOpen v-else/><span>收起侧边栏</span>
+      </button>
       <button
         v-for="(p, j) in pages"
         :title="p"
-        :aria-label="p"
+        :aria-label="p" :aria-current="page===j ? 'page' : undefined"
         :class="{ active: page === j }"
         @click="change(j)"
       >
@@ -450,13 +500,13 @@ onMounted(() => {
       </button>
       <button v-if="desktop" :title="night ? '浅色模式' : '深色模式'"
         aria-label="深色模式" :aria-pressed="night" @click="theme(!night)">
-        <Sun v-if="night" /><Moon v-else /><span>外观</span>
+        <Sun v-if="night" /><Moon v-else /><span>{{night ? '浅色模式':'深色模式'}}</span>
       </button>
       <button v-if="install" title="安装到桌面" @click="install.prompt()">
-        <Download />
+        <Download /><span>安装应用</span>
       </button>
-      <button title="退出登录" @click="act(logout)"><LogOut /></button>
-    </div>
+      <button :title="standalone ? '锁定本机并暂停自动回复' : '退出登录'" @click="act(logout)"><LogOut /><span>{{standalone?'锁定本机':'退出登录'}}</span></button>
+    </nav>
     <aside v-if="page !== 0">
       <strong class="brand"><img src="/icon192.png" />MailFlow</strong>
       <button class="primary write" @click="open('写邮件')">
@@ -518,7 +568,7 @@ onMounted(() => {
       <div class="banner" v-if="page === 1">
         <Cloud />
         <div>
-          <b>服务器自动回复</b>
+          <b>{{ standalone ? "本机自动回复 · 仅在应用运行、解锁且联网时执行" : "服务器自动回复" }}</b>
           <p>
             优先级数字越小越先执行。每封来信只匹配一条规则，同一邮箱对同一发件人
             24 小时内最多回复一次。
@@ -657,12 +707,13 @@ onMounted(() => {
         <template v-if="modal === '添加邮箱'"
           ><label
             >邮箱服务<select
-              v-model="f.provider"
+              v-model="f.provider" :disabled="!!f.expected"
               @change="
                 f.password = '';
                 f.email = '';
               "
             >
+              <option v-if="standalone" value="imap">企业邮箱 / 自定义 IMAP</option>
               <option value="qq">QQ 邮箱</option>
               <option value="163">网易 163</option>
               <option value="outlook">Outlook 个人版 / Microsoft 365</option>
@@ -675,17 +726,28 @@ onMounted(() => {
                 type="email"
                 required /></label
             ><label
-              >客户端授权码<input
+              >{{f.provider === 'imap' ? '邮箱密码或授权码' : '客户端授权码'}}<input
                 v-model="f.password"
                 type="password"
                 required
                 autocomplete="new-password"
             /></label>
-            <p>
+            <template v-if="standalone && f.provider==='imap'">
+              <label>IMAP 服务器 · TLS 993<input required v-model.trim="f.imap" placeholder="imap.example.com"></label>
+              <label>SMTP 服务器<input required v-model.trim="f.smtp" placeholder="smtp.example.com"></label>
+              <label>发送加密方式<select v-model.number="f.port"><option :value="465">TLS · 465</option><option :value="587">STARTTLS · 587</option></select></label>
+              <p>仅填写邮箱服务商提供的可信域名，收发均使用完整邮箱地址登录。</p>
+            </template>
+            <p v-else-if="standalone">请先在邮箱设置中开启 IMAP 和 SMTP，输入客户端授权码。凭据仅加密保存在本机。</p>
+            <p v-else>
               在原邮箱设置中启用
               IMAP/SMTP，生成授权码。连接后平台会加密保存授权码并在后台同步。
             </p></template
           >
+          <template v-else-if="standalone">
+            <label>微软应用的客户端 ID<input required v-model.trim="f.clientId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"></label>
+            <p>需已配置 http://localhost 回调的桌面公共客户端。点击连接后在系统浏览器授权{{f.expected||"目标邮箱"}}，不要填写应用密钥。</p>
+          </template>
           <p v-else>
             {{
               state.ms

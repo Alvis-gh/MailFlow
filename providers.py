@@ -79,10 +79,17 @@ class ConsentRequired(Exception):
     pass
 
 
+def public_client(client_id, cache):
+    return msal.PublicClientApplication(
+        client_id, token_cache=cache, timeout=15,
+        authority="https://login.microsoftonline.com/common",
+    )
+
+
 def access(a, c, *, write=False):
     cache = msal.SerializableTokenCache()
     cache.deserialize(reveal(a["secret"]))
-    app = microsoft(cache)
+    app = public_client(a["client_id"], cache) if a.get("client_id") else microsoft(cache)
     result = app.acquire_token_silent(
         WRITE_SCOPES if write else SCOPES, account=app.get_accounts()[0]
     )
@@ -105,10 +112,16 @@ tls = ssl.create_default_context()
 imaplib.Commands["ID"] = ("AUTH", "NONAUTH")
 
 
+def endpoint(a):
+    if a["kind"] == "imap":
+        return a["imap"], a["smtp"], a["port"]
+    return servers[a["kind"]]
+
+
 @contextmanager
 def inbox(a, *, readonly=True):
     with imaplib.IMAP4_SSL(
-        servers[a["kind"]][0], 993, ssl_context=tls, timeout=12
+        endpoint(a)[0], 993, ssl_context=tls, timeout=12
     ) as conn:
         conn.sock.settimeout(16)
         conn.login(a["email"], reveal(a["secret"]))
@@ -138,7 +151,7 @@ def send(a, c, to="", subject="", body="", mid="", files=()):
             ]
         graph(access(a, c), "/sendMail", json={"message": msg})
         return
-    _, host, port = servers[a["kind"]]
+    _, host, port = endpoint(a)
     with (
         smtplib.SMTP_SSL(host, port, timeout=16, context=tls)
         if port == 465

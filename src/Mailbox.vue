@@ -462,7 +462,7 @@ onUnmounted(() => {
             <ChevronRight
               :class="{ down: a.id === account?.id && expanded }"
             /><em :class="a.kind">{{
-              { corp: "企", outlook: "O", qq: "Q", "163": "163" }[a.kind]
+              { imap: "邮", corp: "企", outlook: "O", qq: "Q", "163": "163" }[a.kind]
             }}</em
             ><span>{{ a.email }}</span
             ><b class="badge" title="收件箱未读">{{
@@ -1275,5 +1275,13 @@ onUnmounted(() => {
     padding: 0 3px;
     min-width: 38px;
   }
+}
+</style>
+<style scoped>
+@media (min-width:941px) and (max-width:1160px) {
+  :global(.dock.expanded + .desk) {
+    grid-template-columns: 182px 242px minmax(0,1fr);
+  }
+  .reader .bar {flex-wrap:wrap;height:auto;min-height:54px;gap:4px;padding:6px;}
 }
 </style>

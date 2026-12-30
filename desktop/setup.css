@@ -14,3 +14,14 @@ button:hover{background:#153fc4}
 button:disabled{opacity:.65}
 span{float:right}
 [role=status]{min-height:26px;color:#b02636;padding-top:6px;font-size:13px}
+main{width:min(94%,470px);margin:12px auto}
+h1{margin:18px 0 4px}
+p{margin-bottom:15px}
+section{display:flex;gap:12px;margin-bottom:18px}
+section button{margin:0;background:white;color:#253853;border:1px solid #d7e0ef;text-align:left;padding:13px}
+section button:hover{background:#f7faff}
+section button[aria-pressed=true]{border-color:#2054e6;color:#164ad8;background:#edf4ff;box-shadow:inset 0 0 0 1px #2054e6}
+section small{display:block;margin:3px 0 0;font-weight:400}
+fieldset{border:0;min-width:0;margin:0;padding:0}
+[hidden]{display:none!important}
+#go{margin-top:16px}

@@ -6,6 +6,13 @@ on:
     paths:
       - 'src-tauri/**'
       - 'desktop/**'
+      - 'src/**'
+      - 'public/**'
+      - '*.py'
+      - 'requirements.txt'
+      - 'package*.json'
+      - 'index.html'
+      - 'vite.config.js'
       - '.github/workflows/desktop.yml'
 permissions:
   contents: read
@@ -22,8 +29,11 @@ jobs:
             platform: Linux-x64
             args: --bundles deb,rpm,appimage
           - os: macos-latest
-            platform: macOS-universal
-            args: --target universal-apple-darwin --bundles dmg
+            platform: macOS-arm64
+            args: --bundles dmg
+          - os: macos-15-intel
+            platform: macOS-x64
+            args: --bundles dmg
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -39,17 +49,27 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev rpm
       - run: rustup default stable
-      - if: runner.os == 'macOS'
-        run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pyinstaller==6.22.3
+      - run: python -m unittest discover -v
+      - run: python package_local.py
+      - name: Verify packaged mailbox engine
+        shell: bash
+        run: python smoke_local.py src-tauri/binaries/mailflow-engine-*
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            src-tauri/target
-          key: desktop-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+            src-tauri/target/release/deps
+            src-tauri/target/release/build
+            src-tauri/target/release/.fingerprint
+          key: desktop-dual-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
       - run: npm ci
       - run: npm run build
+      - run: npm run build:local
       - run: node --test test_links.mjs test_merge.mjs test_preview.mjs
       - if: runner.os == 'macOS'
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --release

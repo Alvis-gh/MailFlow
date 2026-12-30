@@ -1,0 +1,309 @@
+"""Desktop-only stdio process. No web server, PostgreSQL connection or mail hub."""
+
+import base64
+import certifi
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import sys
+import threading
+import time
+from uuid import UUID
+
+from cryptography.fernet import Fernet, InvalidToken
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS vault (id INTEGER PRIMARY KEY, salt BLOB, checkval BLOB);
+CREATE TABLE IF NOT EXISTS accounts (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT DEFAULT 'local', email TEXT UNIQUE,
+ kind TEXT, secret TEXT, imap TEXT, smtp TEXT, port INTEGER, client_id TEXT,
+ checked REAL DEFAULT 0, status TEXT DEFAULT '等待同步', created REAL, cursorval TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT,
+ aid INTEGER REFERENCES accounts ON DELETE CASCADE, data TEXT, changed REAL, file_blob TEXT);
+CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, aid INTEGER REFERENCES accounts
+ ON DELETE CASCADE, remoteid TEXT, sender TEXT, subject TEXT, received REAL, UNIQUE(aid,remoteid));
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, aid INTEGER REFERENCES accounts
+ ON DELETE CASCADE, mid TEXT, sender TEXT, name TEXT, result TEXT, ts REAL, reserved INTEGER,
+ UNIQUE(aid,mid));
+"""
+
+
+class Problem(Exception):
+    pass
+
+
+def unlock(path, password, create):
+    if not 10 <= len(password) <= 256:
+        raise Problem("本地密码需为 10 至 256 个字符")
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        db.executescript(SCHEMA)
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT salt,checkval FROM vault WHERE id=1").fetchone()
+        if not row and not create:
+            raise Problem("未找到本地资料，请重新打开设置")
+        salt = row[0] if row else os.urandom(16)
+        key = base64.urlsafe_b64encode(
+            hashlib.scrypt(
+                password.encode(),
+                salt=salt,
+                n=65536,
+                r=8,
+                p=2,
+                maxmem=134217728,
+                dklen=32,
+            )
+        )
+        box = Fernet(key)
+        if row:
+            try:
+                box.decrypt(row[1])
+            except InvalidToken:
+                raise Problem("本地密码不正确")
+        else:
+            db.execute(
+                "INSERT INTO vault VALUES (1,?,?)", (salt, box.encrypt(b"MailFlow"))
+            )
+        return key
+
+
+class Store:
+    """Adapt shared, parameterized mailbox queries to SQLite."""
+
+    def __init__(self, path):
+        self.conn = sqlite3.connect(path, isolation_level=None, timeout=10)
+        self.conn.row_factory = self.row
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.execute("PRAGMA secure_delete=ON")
+
+    @staticmethod
+    def row(cursor, values):
+        r = dict(zip((d[0] for d in cursor.description), values))
+        if "data" in r:
+            r["data"] = json.loads(providers.reveal(r["data"]))
+        if r.get("kind") == "imap" and "secret" in r:
+            # Bind endpoint information to the credential so editing plaintext
+            # database columns cannot redirect passwords to a different host.
+            r.update(json.loads(providers.reveal(r["secret"])))
+        return r
+
+    def execute(self, sql, args=()):
+        sql = sql.replace("%s", "?").replace(" for update", "")
+        params = [
+            providers.seal(json.dumps(v.obj)) if isinstance(v, app.Jsonb) else v
+            for v in args
+        ]
+        return self.conn.execute(sql, params)
+
+    @contextlib.contextmanager
+    def transaction(self):
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            yield
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.conn.close()
+
+
+def initialize(path, key):
+    global app, worker, providers, request
+    for k in ("MS_ID", "MS_SECRET", "MS_THUMBPRINT"):
+        os.environ.pop(k, None)
+    os.environ.update(
+        HUB_KEY=key.decode(),
+        HUB_ORIGIN="https://local.invalid",
+        MAIL_DOMAIN="",
+        MAIL_HOST="local.invalid",
+    )
+    import app, worker, providers
+
+    os.environ.pop("HUB_KEY")
+    providers.vault = Fernet(key)
+    providers.tls.load_verify_locations(cafile=certifi.where())
+    request = app.LocalRequest(lambda: Store(path))
+
+
+def bind(d):
+    kind = d.get("provider")
+    client_id = None
+    if kind == "outlook":
+        client_id = str(UUID(d.get("clientId", "")))
+        cache = providers.msal.SerializableTokenCache()
+        ms = providers.public_client(client_id, cache)
+        result = ms.acquire_token_interactive(
+            scopes=providers.WRITE_SCOPES, prompt="select_account", timeout=150
+        )
+        if (
+            not result.get("access_token")
+            or "mail.readwrite" not in result.get("scope", "").lower()
+        ):
+            raise Problem(
+                "微软未完成授权。请核对公共客户端 ID、localhost 重定向和读写权限。"
+            )
+        email = providers.graph(result["access_token"], "?$select=mail")["mail"].lower()
+        if not app.address(email) or (d.get("expected") and d["expected"] != email):
+            raise Problem("授权邮箱不匹配，原有连接未更改")
+        secret = providers.seal(cache.serialize())
+    else:
+        auth = app.Auth.model_validate(d)
+        email = auth.email.lower().strip()
+        if kind not in ("imap", "qq", "163") or not app.address(email):
+            raise Problem("请检查邮箱类型和地址")
+        if kind != "imap" and not email.endswith("@" + kind + ".com"):
+            raise Problem("邮箱地址与服务不匹配")
+        secret = providers.seal(auth.password)
+        a = dict(email=email, kind=kind, secret=secret)
+        if kind == "imap":
+            for name in ("imap", "smtp"):
+                host = d[name].lower().strip()
+                if (
+                    not re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,63}", host)
+                    or len(host) > 253
+                ):
+                    raise Problem("请输入完整服务器域名，不含协议和端口")
+                a[name] = host
+            a["port"] = int(d["port"])
+            if a["port"] not in (465, 587):
+                raise Problem("请选择加密 SMTP 端口")
+            secret = providers.seal(
+                json.dumps({k: a[k] for k in ("imap", "smtp", "port", "secret")})
+            )
+        try:
+            with providers.inbox(a):
+                pass
+            providers.send(a, None)
+        except Exception:
+            raise Problem("连接失败，请检查 IMAP、SMTP、授权码和证书")
+    with request.store() as c:
+        if not c.execute(
+            """INSERT INTO accounts(email,kind,secret,client_id,created)
+            VALUES(?,?,?,?,?) ON CONFLICT(email) DO UPDATE SET secret=excluded.secret,
+            client_id=excluded.client_id,checked=0,status='等待同步'
+            WHERE accounts.kind=excluded.kind""",
+            (email, kind, secret, client_id, time.time()),
+        ).rowcount:
+            raise Problem("此地址已使用其他方式连接")
+    wake.set()
+    return True
+
+
+wake = threading.Event()
+
+
+def sync(aid):
+    with request.store() as c:
+        a = c.execute("SELECT * FROM accounts WHERE id=?", (aid,)).fetchone()
+        if not a:
+            return
+        try:
+            for rid, ts, message in providers.headers(a, c):
+                worker.process(c, a, rid, ts, message)
+                if a["kind"] != "outlook":
+                    c.execute("UPDATE accounts SET cursorval=? WHERE id=?", (rid, aid))
+            c.execute(
+                "DELETE FROM messages WHERE aid=? AND id NOT IN (SELECT id FROM messages WHERE aid=? ORDER BY received DESC LIMIT 300)",
+                (aid, aid),
+            )
+            c.execute(
+                "DELETE FROM events WHERE aid=? AND ts<?",
+                (aid, time.time() - 30 * 86400),
+            )
+            status = "正常"
+        except Exception:
+            status = "同步异常，请检查网络或授权"
+        c.execute(
+            "UPDATE accounts SET checked=?,status=? WHERE id=?",
+            (time.time(), status, aid),
+        )
+
+
+def poll():
+    while True:
+        wake.clear()
+        try:
+            with request.store() as c:
+                ids = [
+                    a["id"]
+                    for a in c.execute(
+                        "SELECT id FROM accounts WHERE checked + CASE WHEN status='正常' THEN 60 ELSE 600 END < ? ORDER BY checked",
+                        (time.time(),),
+                    )
+                ]
+            for aid in ids:
+                sync(aid)
+        except Exception:
+            pass
+        wake.wait(5)
+
+
+def dispatch(path, d):
+    if path == "state":
+        return dict(app.state(request), owner="本地独立模式", ms=True)
+    if path == "bind":
+        return bind(d)
+    parts = path.split("/")
+    i = int(parts[0])
+    if len(parts) == 3 and parts[1] == "remove":
+        return app.remove(i, int(parts[2]), request)
+    if len(parts) != 2:
+        raise Problem("不支持的操作")
+    action = parts[1]
+    if action == "sync":
+        app.refresh(i, request)
+        wake.set()
+        return True
+    if action == "unread":
+        return app.unread_count(i, request)
+    if action == "disconnect":
+        return app.disconnect(i, request)
+    model, fn = {
+        "folder": (app.FolderRequest, app.browse),
+        "seen": (app.FolderRequest, app.seen),
+        "rule": (app.Rule, app.put),
+        "preview": (app.Letter, app.preview),
+        "send": (app.Letter, app.compose),
+    }[action]
+    value = fn(i, d=model.model_validate(d), req=request)
+    if isinstance(value, app.Response):
+        return base64.b64encode(value.body).decode()
+    return value
+
+
+def main(path):
+    os.umask(0o077)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    active = False
+    for line in sys.stdin.buffer:
+        try:
+            obj = json.loads(line)
+            if not active:
+                if obj["path"] != "unlock":
+                    raise Problem("请先解锁")
+                key = unlock(path, obj["data"]["password"], obj["data"]["create"])
+                initialize(path, key)
+                active = True
+                threading.Thread(target=poll, daemon=True).start()
+                response = {"value": True}
+            else:
+                response = {"value": dispatch(obj["path"], obj.get("data") or {})}
+        except Problem as exc:
+            response = {"error": str(exc)}
+        except Exception as exc:
+            if active and isinstance(exc, app.HTTPException):
+                response = {"error": exc.detail, "status": exc.status_code}
+            else:
+                response = {"error": "操作失败，请核对参数、网络和邮箱授权"}
+        sys.stdout.buffer.write(
+            json.dumps(response, ensure_ascii=False).encode() + b"\n"
+        )
+        sys.stdout.buffer.flush()
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

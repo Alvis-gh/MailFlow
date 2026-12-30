@@ -3,21 +3,35 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>连接 MailFlow</title>
+  <title>MailFlow · 连接模式与设置</title>
   <link rel="stylesheet" href="setup.css">
   <script defer src="setup.js"></script>
 </head>
 <body>
   <main>
     <header><img src="icon.png" alt="" width="38" height="38">MailFlow</header>
-    <h1>连接邮箱中心</h1>
-    <p>输入你平时使用的 MailFlow 网站地址。连接后，用自己的企业邮箱登录。</p>
+    <h1>选择使用方式</h1>
+    <p>以后可以从托盘或菜单栏切换，两个模式的数据独立保存。</p>
     <form>
-      <label for="origin">服务器地址</label>
-      <input id="origin" required autofocus type="text" placeholder="https://hub.example.com" autocomplete="off" spellcheck="false">
-      <small>仅连接你信任的 HTTPS 站点。地址会保存在此设备上。</small>
-      <button>连接服务器 <span aria-hidden="true">→</span></button>
-      <div role="status"></div>
+      <section aria-label="连接模式">
+        <button type="button" id="local" aria-pressed="false">本地独立模式<small>无需自建服务</small></button>
+        <button type="button" id="server" aria-pressed="false">服务器模式<small>跨设备同步</small></button>
+      </section>
+      <fieldset id="device" hidden>
+        <p>本机直连邮箱服务商。联网、解锁且应用运行时才能收发和自动回复。退出或休眠会暂停。</p>
+        <label id="passLabel" for="password">设置本地密码</label>
+        <input id="password" type="password" minlength="10" maxlength="256" placeholder="至少 10 个字符" autocomplete="off">
+        <input id="again" type="password" aria-label="确认本地密码" placeholder="再次输入本地密码" autocomplete="off">
+        <small id="hint">用于加密邮箱凭据和规则。请妥善保管，忘记后无法找回。</small>
+      </fieldset>
+      <fieldset id="remote" hidden>
+        <p>使用企业账号登录。服务器会持续执行已启用的规则，即使你关闭电脑或切换到本地模式。</p>
+        <label for="origin">MailFlow 服务器地址</label>
+        <input id="origin" type="text" placeholder="https://hub.example.com" autocomplete="off" spellcheck="false">
+        <small>仅连接你信任的 HTTPS 站点。切换前请保存草稿。</small>
+      </fieldset>
+      <button id="go" disabled>请选择模式</button>
+      <div role="status" aria-live="polite"></div>
     </form>
   </main>
 </body>

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod local;
 use std::{
     fs,
     path::PathBuf,
@@ -71,6 +72,9 @@ fn saved(app: &AppHandle) -> Option<Url> {
 }
 
 fn show(w: WebviewWindow) {
+    if w.label() == "setup" {
+        let _ = w.eval("window.dispatchEvent(new Event('mailflow:setup'))");
+    }
     let _ = w.unminimize();
     let _ = w.show();
     let _ = w.set_focus();
@@ -79,6 +83,7 @@ fn show(w: WebviewWindow) {
 fn restore(app: &AppHandle) {
     if let Some(w) = app
         .get_webview_window("mail")
+        .or_else(|| app.get_webview_window("local"))
         .or_else(|| app.get_webview_window("setup"))
     {
         show(w);
@@ -118,6 +123,11 @@ async fn connect(window: WebviewWindow, site: String) -> Result<(), String> {
         }
         mail.destroy().map_err(|_| "请退出后重试")?;
     }
+    local::check_write(app)?;
+    local::stop(app)?;
+    if dir.join("local").exists() {
+        fs::remove_file(dir.join("local")).map_err(|_| "无法保存模式")?;
+    }
     fs::write(dir.join("site"), url.as_str()).map_err(|_| "无法保存服务器地址")?;
     mail_window(app, url).map_err(|_| "无法打开邮箱，请检查地址后重试")?;
     let _ = window.hide();
@@ -128,34 +138,42 @@ static NOTIFY: AtomicBool = AtomicBool::new(false);
 static TRAY: AtomicBool = AtomicBool::new(false);
 
 fn mail_window(app: &AppHandle, site: Url) -> tauri::Result<()> {
-    build_window(app, site, "mail")
+    build_window(app, Some(site), "mail")
 }
 
-fn build_window(app: &AppHandle, site: Url, label: &str) -> tauri::Result<()> {
+fn build_window(app: &AppHandle, site: Option<Url>, label: &str) -> tauri::Result<()> {
     let compose = label.starts_with("write-");
-    let mut page = site.clone();
-    if compose {
-        page.set_fragment(Some("compose"));
-    }
-    let origin = site.origin();
     let previous = AtomicI64::new(-1);
-    let init = format!(
-        "if(location.origin==='{}') window.__MAILFLOW_DESKTOP__=true;",
-        site.origin().ascii_serialization()
-    );
-    WebviewWindowBuilder::new(app, label, WebviewUrl::External(page))
+    let origin = site.as_ref().map(Url::origin);
+    let (page, init) = if let Some(mut page) = site.clone() {
+        if compose {
+            page.set_fragment(Some("compose"));
+        }
+        let init = format!(
+            "if(location.origin==='{}') window.__MAILFLOW_DESKTOP__=true;",
+            page.origin().ascii_serialization()
+        );
+        (WebviewUrl::External(page), init)
+    } else {
+        (WebviewUrl::App("client/index.html".into()),format!("window.__MAILFLOW_DESKTOP__=true;window.__MAILFLOW_LOCAL__=true;window.__MAILFLOW_WRITE__={compose};"))
+    };
+    WebviewWindowBuilder::new(app, label, page)
         .title("MailFlow")
         .inner_size(if compose { 860. } else { 1280. }, 820.)
         .min_inner_size(800., 560.)
         .center()
         .disable_drag_drop_handler()
         .initialization_script(init)
-        .on_navigation(move |url| allowed(&site, url))
+        .on_navigation(move |url| match &site {
+            Some(remote) => allowed(remote, url),
+            None => local_page(url),
+        })
         .on_download(move |view, event| {
             use tauri::webview::DownloadEvent;
             match event {
                 DownloadEvent::Requested { url, destination } => {
-                    if url.scheme() != "blob" || url.origin() != origin {
+                    if url.scheme() != "blob" || origin.as_ref().is_some_and(|o| &url.origin() != o)
+                    {
                         return false;
                     }
                     let Ok(folder) = view.app_handle().path().download_dir() else {
@@ -236,6 +254,13 @@ fn build_window(app: &AppHandle, site: Url, label: &str) -> tauri::Result<()> {
     Ok(())
 }
 
+fn local_page(u: &Url) -> bool {
+    (matches!(u.scheme(), "http" | "https")
+        && u.host_str() == Some("tauri.localhost")
+        && u.port().is_none())
+        || (u.scheme() == "tauri" && u.host_str() == Some("localhost"))
+}
+
 fn tray(app: &AppHandle) -> tauri::Result<()> {
     let item =
         |id: &'static str, name: &'static str| MenuItem::with_id(app, id, name, true, None::<&str>);
@@ -266,7 +291,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
             &item("reload", "刷新邮箱")?,
             &notify,
             &launch,
-            &item("settings", "服务器设置")?,
+            &item("settings", "连接模式与设置")?,
             &item("quit", "退出 MailFlow")?,
         ],
     )?;
@@ -279,18 +304,24 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
             "show" => restore(app),
             "write" => {
                 static NEXT: AtomicI64 = AtomicI64::new(0);
-                if let Some(site) = saved(app) {
+                if app.get_webview_window("local").is_some() {
+                    let label = format!("write-local-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+                    let h = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = build_window(&h, None, &label);
+                    });
+                } else if let Some(site) = saved(app).filter(|_| !local::active(app)) {
                     let label = format!("write-{}", NEXT.fetch_add(1, Ordering::Relaxed));
                     let h = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        let _ = build_window(&h, site, &label);
+                        let _ = build_window(&h, Some(site), &label);
                     });
                 } else {
                     restore(app);
                 }
             }
             "web" => {
-                if let Some(site) = saved(app) {
+                if let Some(site) = saved(app).filter(|_| !local::active(app)) {
                     let _ = open::that_detached(site.as_str());
                 }
             }
@@ -300,7 +331,10 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             "reload" => {
-                if let (Some(w), Some(site)) = (app.get_webview_window("mail"), saved(app)) {
+                if let Some(w) = app.get_webview_window("local") {
+                    let _ = w.reload();
+                    show(w);
+                } else if let (Some(w), Some(site)) = (app.get_webview_window("mail"), saved(app)) {
                     let _ = w.navigate(site);
                     show(w);
                 }
@@ -335,14 +369,21 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| restore(app)))
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![saved_site, connect])
+        .invoke_handler(tauri::generate_handler![
+            saved_site,
+            connect,
+            local::mode_info,
+            local::start_local,
+            local::local_api,
+            local::lock_local
+        ])
         .setup(|app| {
             let h = app.handle();
             TRAY.store(tray(h).is_ok(), Ordering::Relaxed);
             let setup = WebviewWindowBuilder::new(h, "setup", WebviewUrl::App("index.html".into()))
-                .title("MailFlow · 服务器设置")
-                .inner_size(520., 540.)
-                .min_inner_size(420., 490.)
+                .title("MailFlow · 连接模式与设置")
+                .inner_size(540., 680.)
+                .min_inner_size(440., 590.)
                 .center()
                 .visible(false)
                 .on_navigation(|u| {
@@ -351,7 +392,7 @@ fn main() {
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
-            if !saved(h).is_some_and(|site| mail_window(h, site).is_ok()) {
+            if local::active(h) || !saved(h).is_some_and(|site| mail_window(h, site).is_ok()) {
                 show(setup);
             }
             Ok(())
@@ -361,7 +402,15 @@ fn main() {
                 if w.label().starts_with("write-") {
                     return;
                 }
-                if w.get_webview_window("mail").is_none() || !TRAY.load(Ordering::Relaxed) {
+                if w.label() == "setup"
+                    && (w.get_webview_window("mail").is_some()
+                        || w.get_webview_window("local").is_some())
+                {
+                    api.prevent_close();
+                    let _ = w.hide();
+                    return;
+                }
+                if w.label() == "setup" || !TRAY.load(Ordering::Relaxed) {
                     w.app_handle().exit(0);
                 } else {
                     api.prevent_close();
