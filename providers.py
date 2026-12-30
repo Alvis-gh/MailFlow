@@ -1,4 +1,5 @@
 import email
+from mailfiles import graph_files, smtp_files, mime_files, outlook_files
 import imaplib
 import os
 from pathlib import Path
@@ -120,7 +121,7 @@ def inbox(a, *, readonly=True):
         yield conn
 
 
-def send(a, c, to="", subject="", body="", mid=""):
+def send(a, c, to="", subject="", body="", mid="", files=()):
     automatic = bool(mid)
     if a["kind"] == "outlook":
         msg = dict(
@@ -128,6 +129,8 @@ def send(a, c, to="", subject="", body="", mid=""):
             body=dict(contentType="Text", content=body),
             toRecipients=[dict(emailAddress=dict(address=to))],
         )
+        if files:
+            msg["attachments"] = graph_files(files)
         if automatic:
             msg["internetMessageHeaders"] = [
                 dict(name="X-Auto-Response-Suppress", value="All"),
@@ -157,6 +160,7 @@ def send(a, c, to="", subject="", body="", mid=""):
             m["In-Reply-To"] = mid
             m["X-Auto-Response-Suppress"] = "All"
         m.set_content(body)
+        smtp_files(m, files)
         smtp.send_message(m)
 
 
@@ -228,28 +232,56 @@ class Text(HTMLParser):
         self.parts.append(data)
 
 
-def read(a, c, rid, folder="inbox"):
+def read(a, c, rid, folder="inbox", *, detail=False, selected=None):
     if a["kind"] == "outlook":
-        return graph(
-            access(a, c), "/messages/" + quote(rid, safe=""), params={"$select": "body"}
-        )["body"]["content"][:150000]
+        token = access(a, c)
+        if selected is not None:
+            return outlook_files(graph, token, rid, selected)
+        row = graph(token, "/messages/" + quote(rid, safe=""),
+                    params={"$select": "body,hasAttachments"})
+        text = row["body"]["content"][:150000]
+        if not detail:
+            return text
+        files, warning = [], ""
+        if row.get("hasAttachments"):
+            try:
+                files = outlook_files(graph, token, rid)
+                if not files:
+                    warning = "此附件类型请在原邮箱查看"
+            except Exception:
+                warning = "附件列表读取失败，请重试或到原邮箱查看"
+        return dict(body=text, files=files, warning=warning)
     validity, n = rid.split(":")
     with inbox(a) as im:
         select_folder(im, folder)
         if validity != im.response("UIDVALIDITY")[1][0].decode():
             raise ValueError()
-        row = im.uid("fetch", n, "(BODY.PEEK[]<0.2097152>)")[1][0]
-        m = email.message_from_bytes(row[1], policy=policy.default).get_body(
-            preferencelist=("plain", "html")
-        )
-        if not m:
-            return "无可预览的正文，请到原邮箱查看附件。"
-        body = m.get_content()
-        if m.get_content_type() == "text/html":
-            p = Text()
-            p.feed(body)
-            body = "\n".join(p.parts)
-        return body[:150000]
+        limit = 12 * 1024 * 1024 if detail or selected is not None else 2097152
+        row = im.uid("fetch", n, f"(RFC822.SIZE BODY.PEEK[]<0.{limit}>)")[1][0]
+        full = email.message_from_bytes(row[1], policy=policy.default)
+        size = re.search(rb"RFC822.SIZE (\d+)", row[0])
+        partial = (int(size[1]) if size else len(row[1])) > len(row[1]) or (not size and len(row[1]) == limit)
+        if selected is not None:
+            if partial:
+                raise ValueError()
+            return mime_files(full, selected)
+        text = plain_body(full)
+        if not detail:
+            return text
+        return dict(body=text, files=[] if partial else mime_files(full),
+                    warning="邮件过大，请到原邮箱查看完整正文及附件" if partial else "")
+
+
+def plain_body(full):
+    m = full.get_body(preferencelist=("plain", "html"))
+    if not m:
+        return "无可预览的正文，请到原邮箱查看附件。"
+    body = m.get_content()
+    if m.get_content_type() == "text/html":
+        p = Text()
+        p.feed(body)
+        body = "\n".join(p.parts)
+    return body[:150000]
 
 
 PAGE_SIZE = 30

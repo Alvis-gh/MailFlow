@@ -8,3 +8,4 @@ create table if not exists events(id bigserial primary key, aid int references a
 create index if not exists event_window on events(aid,ts);
 create index if not exists recent on messages(aid,received);
 create table if not exists attempts(email text,ts float8);
+alter table rules add column if not exists file_blob text;

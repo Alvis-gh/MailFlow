@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Attachments from "./Attachments.vue";
 import Mailbox from "./Mailbox.vue";
 import { ref, computed, onMounted } from "vue";
 import {
@@ -138,6 +139,7 @@ async function api(path, data?: any) {
     if (path !== "state") throw Error("请重新登录");
     return;
   }
+  if (r.ok && data?.attachment != null) return r.blob();
   const v = await r.json().catch(() => ({}));
   if (!r.ok)
     throw Object.assign(Error(v.detail || "请求失败，请稍后再试"), {
@@ -195,6 +197,7 @@ function open(name, data: any = {}) {
     keyword: "",
     subject: "",
     ...data,
+    files: [...(data.files || [])],
   };
 }
 function close() {
@@ -208,6 +211,7 @@ async function save(path, d = {}, text = "已保存") {
   notice(text);
 }
 async function submit() {
+  if (f.value.picking) return;
   const a = f.value,
     i = a.aid;
   if (modal.value === "添加邮箱") {
@@ -292,7 +296,9 @@ onMounted(() => {
         ? "已连接 Outlook"
         : location.search === "?auth=mismatch"
           ? "所选账号不匹配，请用原邮箱重新授权"
-          : "授权未完成，请重新连接",
+          : location.search === "?auth=missing"
+            ? "微软未授予邮件读写权限，请重新授权"
+            : "授权未完成，请重新连接",
     );
     history.replaceState(null, "", "/");
   }
@@ -475,6 +481,9 @@ onMounted(() => {
                 {{ r.keyword ? " · 主题含「" + r.keyword + "」" : "" }}
               </p>
               <small>{{ r.body.slice(0, 80) }}</small>
+              <p v-if="r.files?.length">
+                附件 · {{ r.files.map((file) => file.name).join("、") }}
+              </p>
             </div>
             <div class="flex">
               <button
@@ -549,7 +558,12 @@ onMounted(() => {
       <form class="dialog" @submit.prevent="act(submit)">
         <header>
           <h2>{{ modal }}</h2>
-          <button type="button" title="关闭" :disabled="busy" @click="close">
+          <button
+            type="button"
+            title="关闭"
+            :disabled="busy || f.picking"
+            @click="close"
+          >
             <X />
           </button>
         </header>
@@ -660,15 +674,33 @@ onMounted(() => {
               }}<input type="email" required v-model.trim="f.to" /></label
             ><label>主题<input v-model="f.subject" maxlength="300" /></label>
             <label v-if="modal === '写邮件'"
-              >正文<textarea required v-model="f.body" rows="9"></textarea>
+              >正文<textarea
+                :required="!f.files.length"
+                v-model="f.body"
+                rows="9"
+              ></textarea>
             </label>
             <p v-else>仅检查启用中的规则和优先级，不发信，不计入去重与限额。</p>
             <pre v-if="result">{{ result }}</pre>
-          </template></template
-        >
+          </template>
+          <Attachments
+            v-if="modal === '写邮件' || modal.includes('规则')"
+            :mode="modal === '写邮件' ? 'send' : 'rule'"
+            :files="f.files"
+            :disabled="busy"
+            @change="
+              (files, picking) => {
+                f.files = files;
+                f.picking = picking;
+              }
+            "
+          />
+        </template>
         <button
           class="primary big"
-          :disabled="busy || (f.provider === 'outlook' && !state.ms)"
+          :disabled="
+            busy || f.picking || (f.provider === 'outlook' && !state.ms)
+          "
         >
           {{
             busy

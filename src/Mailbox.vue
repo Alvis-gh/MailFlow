@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Attachments from "./Attachments.vue";
 import { messageParts } from "./links.mjs";
 import { mergePages } from "./merge.mjs";
 import { nextTick, ref, computed, onMounted, onUnmounted, watch } from "vue";
@@ -122,7 +123,35 @@ async function syncSeen(m) {
     if (id === preview) marking.value = false;
   }
 }
+const attachments = ref([]);
+const fileWarning = ref("");
+const downloading = ref(false);
+async function download(file) {
+  const id = preview;
+  downloading.value = true;
+  try {
+    const blob = await props.api(picked.value.aid + "/folder", {
+      folder: folder.value,
+      key: picked.value.id,
+      attachment: file.id,
+    });
+    if (id !== preview) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch {
+    if (id === preview)
+      fileWarning.value = "附件下载失败，请重试或到原邮箱下载";
+  } finally {
+    downloading.value = false;
+  }
+}
 function clear() {
+  attachments.value = [];
+  fileWarning.value = "";
   seenError.value = "";
   marking.value = needAuth.value = false;
   preview++;
@@ -158,11 +187,15 @@ async function show(m, focus = true) {
   reading.value = true;
   if (focus) pane.value = "read";
   try {
-    const text = await props.api(m.aid + "/folder", {
+    const data = await props.api(m.aid + "/folder", {
       folder: folder.value,
       key: m.id,
+      detail: true,
     });
     if (id === preview) {
+      const text = typeof data === "string" ? data : data.body;
+      attachments.value = data.files || [];
+      fileWarning.value = data.warning || "";
       body.value = text;
       m.snippet = text.slice(0, 120);
       if (focus && m.unread) syncSeen(m);
@@ -588,6 +621,13 @@ onUnmounted(() => {
             <button v-else @click="syncSeen(picked)">重试</button>
           </div>
           <small v-if="marking" role="status">正在同步已读状态…</small>
+          <Attachments
+            mode="receive"
+            :files="attachments"
+            :disabled="downloading"
+            @download="download"
+          />
+          <div v-if="fileWarning" class="warn">{{ fileWarning }}</div>
           <p v-if="reading">正在读取正文…</p>
           <p v-else-if="problem">
             {{ problem }}<button @click="show(picked)">重试</button>

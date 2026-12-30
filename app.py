@@ -1,3 +1,5 @@
+import mailfiles
+from urllib.parse import quote
 import hashlib
 import json
 import re
@@ -219,6 +221,10 @@ def callback(req: Request):
             result = microsoft(cache).acquire_token_by_auth_code_flow(
                 flow, dict(req.query_params)
             )
+            if "access_token" not in result:
+                return RedirectResponse("/?auth=denied")
+            if "mail.readwrite" not in result.get("scope","").lower():
+                return RedirectResponse("/?auth=missing")
             e = graph(result["access_token"], "?$select=mail")["mail"].lower()
             if not address(e) or e.endswith("@" + DOMAIN):
                 err()
@@ -233,7 +239,7 @@ def callback(req: Request):
 def rules(c, i):
     return [
         dict(**r["data"], id=r["id"], changed=r["changed"])
-        for r in c.execute("select * from rules where aid=%s order by id", (i,))
+        for r in c.execute("select id,aid,data,changed from rules where aid=%s order by id", (i,))
     ]
 
 
@@ -273,7 +279,23 @@ def disconnect(i: int, req: Request):
     return True
 
 
+def checked_files(entries, old=()):
+    try:
+        return mailfiles.validate(entries, old)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        err("附件无效或过大，请重新选择。最多 10 个非空文件，合计不超过 2 MB")
+
+
+def rule_files(c, aid, rid, changed=None):
+    row = c.execute("select file_blob,changed from rules where aid=%s and id=%s",
+                    (aid, rid)).fetchone()
+    if not row or (changed is not None and row["changed"] != changed):
+        err("规则已变更，请刷新")
+    return json.loads(reveal(row["file_blob"])) if row["file_blob"] else []
+
+
 class Rule(BaseModel):
+    files: list[dict] | None = Field(default=None, max_length=10)
     id: int = 0
     name: str = Field(min_length=1, max_length=60)
     target: str = Field(max_length=254)
@@ -301,19 +323,22 @@ def put(i: int, d: Rule, req: Request):
             err("不能回复自己")
         d.target = t
         d.keyword = d.keyword.strip()
-        data = Jsonb(d.model_dump(exclude={"id"}))
+        old = rule_files(c,i,d.id) if d.id else []
+        files = checked_files(d.files, old) if d.files is not None else old
+        data = Jsonb(dict(d.model_dump(exclude={"id","files"}), files=mailfiles.metadata(files)))
+        blob = seal(json.dumps(files)) if files else None
         if d.id:
             if not c.execute(
-                "update rules set data=%s,changed=%s where id=%s and aid=%s",
-                (data, time.time(), d.id, i),
+                "update rules set data=%s,file_blob=%s,changed=%s where id=%s and aid=%s",
+                (data, blob, time.time(), d.id, i),
             ).rowcount:
                 err()
         else:
             if len(rules(c, i)) >= 50:
                 err("每个邮箱最多 50 条规则")
             c.execute(
-                "insert into rules(aid,data,changed) values(%s,%s,%s)",
-                (i, data, time.time()),
+                "insert into rules(aid,data,file_blob,changed) values(%s,%s,%s,%s)",
+                (i, data, blob, time.time()),
             )
     return True
 
@@ -327,6 +352,7 @@ def remove(i: int, rid: int, req: Request):
 
 
 class Letter(BaseModel):
+    files: list[dict] = Field(default_factory=list, max_length=10)
     to: str = Field(max_length=254)
     subject: str = Field(max_length=300)
     body: str = Field(default="", max_length=30000)
@@ -348,11 +374,12 @@ def compose(i: int, req: Request, d: Letter):
         if (
             not address(d.to.lower())
             or re.search("[\r\n]", d.subject)
-            or not d.body.strip()
+            or (not d.body.strip() and not d.files)
         ):
             err()
+        files = checked_files(d.files)
         try:
-            send(a, c, d.to, d.subject, d.body)
+            send(a, c, d.to, d.subject, d.body, files=files)
         except Exception:
             err("未确认发送结果，请先检查原邮箱，避免重复发送")
     return True
@@ -382,6 +409,8 @@ def refresh(i: int, req: Request):
 
 
 class FolderRequest(BaseModel):
+    detail: bool = False
+    attachment: str | None = Field(default=None, max_length=1024)
     folder: str = Field(max_length=20)
     page: int = Field(default=0, ge=0, le=3000)
     key: str = Field(default="", max_length=1024)
@@ -402,7 +431,14 @@ def browse(i: int, d: FolderRequest, req: Request):
 
             pattern = r"[a-zA-Z0-9_+=/-]+" if a["kind"] == "outlook" else r"\d+:\d+"
             if re.fullmatch(pattern, d.key):
-                return read(a, c, d.key, d.folder)
+                if d.attachment is not None:
+                    name, raw = read(a, c, d.key, d.folder, selected=d.attachment)
+                    return Response(raw, media_type="application/octet-stream", headers={
+                        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(name, safe=""),
+                        "X-Content-Type-Options": "nosniff",
+                        "Cache-Control": "no-store",
+                    })
+                return read(a, c, d.key, d.folder, detail=d.detail)
         except LookupError:
             err("该邮箱未提供此文件夹")
         except Exception:

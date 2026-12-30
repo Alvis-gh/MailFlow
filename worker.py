@@ -5,7 +5,7 @@ import socket
 import time
 from email.utils import parseaddr
 
-from app import db, identity, rules
+from app import db, identity, rules, rule_files
 from engine import guard, match
 from providers import DOMAIN, headers, reveal, send
 
@@ -101,7 +101,8 @@ def process(c, a, rid, ts, m):
         return
     # Reserve before SMTP. Never retry after an ambiguous SMTP response.
     try:
-        send(a, c, sender, "Re: " + subject[:180], r["body"], mid)
+        files = rule_files(c, i, r["id"], r["changed"]) if r.get("files") else []
+        send(a, c, sender, "Re: " + subject[:180], r["body"], mid, files=files)
         status = "已提交"
     except Exception:
         status = "发送未确认，请检查原邮箱"
