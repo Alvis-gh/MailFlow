@@ -50,9 +50,12 @@ jobs:
           key: desktop-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src-tauri/Cargo.lock') }}
       - run: npm ci
       - run: npm run build
-      - run: node --test test_links.mjs test_merge.mjs
+      - run: node --test test_links.mjs test_merge.mjs test_preview.mjs
       - if: runner.os == 'macOS'
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked --release
+      - name: Clear previously cached bundles
+        shell: bash
+        run: rm -rf src-tauri/target/release/bundle src-tauri/target/universal-apple-darwin/release/bundle
       - run: npm run desktop:build -- ${{ matrix.args }}
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -68,10 +71,18 @@ jobs:
             macOS) types="dmg" ;;
           esac
           for type in $types; do
-            file=$(find src-tauri/target -path "*/bundle/*/*.$type" -type f -print -quit)
+            file=$(find src-tauri/target -type f -path "*/bundle/*/*.$type" -iname "mailflow*.$type" -print)
             test -s "$file"
             cp "$file" packages/
           done
+          if [ "$RUNNER_OS" = Linux ]; then
+            dpkg-deb --contents packages/*.deb | grep -E '/usr/bin/mailflow$'
+            rpm -qpl packages/*.rpm | grep -E '/usr/bin/mailflow$'
+            chmod +x packages/*.AppImage
+            (cd packages && ./*.AppImage --appimage-extract >/dev/null)
+            test -x packages/squashfs-root/usr/bin/mailflow
+            rm -rf packages/squashfs-root
+          fi
           cd packages
           if command -v sha256sum >/dev/null; then sha256sum ./*.* > SHA256SUMS; else shasum -a 256 ./*.* > SHA256SUMS; fi
       - uses: actions/upload-artifact@v4
