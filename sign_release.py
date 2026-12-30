@@ -26,7 +26,6 @@ if args.key.resolve().is_relative_to(root) or args.directory.resolve().is_relati
     raise SystemExit("Store the key and artifacts outside the repository")
 platforms = {
     "darwin-aarch64": "MailFlow_macOS-arm64.app.tar.gz",
-    "darwin-x86_64": "MailFlow_macOS-x64.app.tar.gz",
     "windows-x86_64-nsis": f"MailFlow_{version}_x64-setup.exe",
     "windows-x86_64-msi": f"MailFlow_{version}_x64_en-US.msi",
     "linux-x86_64-appimage": f"MailFlow_{version}_amd64.AppImage",

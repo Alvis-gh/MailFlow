@@ -20,7 +20,7 @@ npm run build
 
 推送桌面端、前端、Python 源码或工作流变更到 main 时触发 [MailFlow desktop](.github/workflows/desktop.yml)。也可以在 Actions 中选择 MailFlow desktop → Run workflow。每个平台单独生成 Artifacts，包含安装包和 SHA256SUMS。此流程只上传构建产物，不创建公开 Release，不部署服务器端。Web 界面和后端代码变更仍按[部署指南](docs/DEPLOYMENT.md)部署。
 
-安装 Rust stable 和 Tauri 2 的系统依赖，使用上述虚拟环境。在目标系统及对应 CPU 上运行以下命令。Mac 的 Apple 芯片和 Intel 分开构建，确保内置邮件引擎与主程序架构一致。
+安装 Rust stable 和 Tauri 2 的系统依赖，使用上述虚拟环境。在目标系统及对应 CPU 上运行以下命令。Mac 仅构建 Apple 芯片版本，确保内置邮件引擎与主程序架构一致。
 
 ```sh
 python -m pip install pyinstaller==6.22.3
@@ -33,10 +33,10 @@ npm run desktop
 
 ### 发布签名更新
 
-1. 同步项目版本和锁文件，选择同一提交的四组构建产物。分别核对 SHA256SUMS 和安装结果，保留上一版安装包。自动构建不接触更新签名私钥。
-2. 在可信发布电脑上将两份 Mac 的 .app.tar.gz、Windows EXE 与 MSI、Linux DEB、RPM 与 AppImage 放入仓库外的同一目录。另备两份 Mac DMG 用于手动安装。私钥及其同名 .pub 文件也放在仓库外。独立发行版需要先换成自己的公钥、清单地址和发布地址。
+1. 同步项目版本和锁文件，选择同一提交的三组构建产物。分别核对 SHA256SUMS 和安装结果，保留上一版安装包。自动构建不接触更新签名私钥。
+2. 在可信发布电脑上将Apple 芯片 Mac 的 .app.tar.gz、Windows EXE 与 MSI、Linux DEB、RPM 与 AppImage 放入仓库外的同一目录。另备一份 Mac DMG 用于手动安装。私钥及其同名 .pub 文件也放在仓库外。独立发行版需要先换成自己的公钥、清单地址和发布地址。
 3. 运行 `python3 sign_release.py <产物目录> --key <私钥路径> --notes <公开更新说明文件>`。按提示输入密钥密码。每个安装目标都会生成绑定版本的签名，目录中同时生成 latest.json。
-4. 将安装包、两份升级归档和校验文件发布到对应的 v版本号 Release。逐项核实公开下载地址及文件内容，最后才将生成的清单复制到 `updates/latest.json` 并提交。不要发布本地配置或密钥。仅增加 Release 不会通知客户端。
+4. 将安装包、Mac 升级归档和校验文件发布到对应的 v版本号 Release。逐项核实公开下载地址及文件内容，最后才将生成的清单复制到 `updates/latest.json` 并提交。不要发布本地配置或密钥。仅增加 Release 不会通知客户端。
 5. 用旧版本检查提示、暂缓、安装和重启。出现问题时撤下有问题的清单，修复后发布更高版本。客户端不会自动降级。
 
 ## 提交前

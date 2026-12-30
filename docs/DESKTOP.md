@@ -6,7 +6,7 @@
 
 | 电脑 | 只选一个安装包 |
 | --- | --- |
-| Mac | 「关于本机」显示 Apple 芯片选 aarch64，Intel 选 x64。打开 DMG，将 MailFlow 拖到「应用程序」，从那里启动。 |
+| Mac | 从 1.2.0 起仅支持 Apple 芯片（aarch64）。Intel Mac 请使用网页版。打开 DMG，将 MailFlow 拖到「应用程序」，从那里启动。 |
 | Windows x64 | 个人使用选 setup.exe，企业部署可选 MSI。 |
 | Linux x64 | Debian / Ubuntu 选 DEB，Fedora 选 RPM，便携使用选 AppImage 并赋予执行权限。 |
 
