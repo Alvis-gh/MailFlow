@@ -55,6 +55,6 @@ sudo -u mailhub psql -d mailhub -v ON_ERROR_STOP=1 -f schema.sql
 
 参考 [Microsoft Graph 权限](https://learn.microsoft.com/graph/permissions-reference) 和 [应用注册说明](https://learn.microsoft.com/entra/identity-platform/quickstart-register-app)。
 
-## 独立邮箱视图
+## 同页邮箱视图
 
-点击已连接邮箱或「我的邮箱」中的地址打开分栏页。切换账号后回到对应收件箱。每页最多 30 封，搜索、未读筛选和排序作用于本页。文件夹直接读取原邮箱，预览不更改已读状态。回复和转发为纯文本，不附带原附件。手机上点「文件夹」切换账号，阅读时点「返回」回到列表。
+左侧快捷文件夹可合并查看所有账号的收件箱、草稿箱和已发送邮件，每个账号最多显示最近 30 封。点邮箱地址可展开文件夹并单独翻页，每页最多 30 封。搜索、未读筛选和排序只作用于当前列表。点邮件可在右侧预览，保留原邮箱的已读状态。回复和转发使用该邮件所属账号，以纯文本发送，不附带原附件。手机上点「文件夹」切换账号，阅读时点「返回」回到列表。

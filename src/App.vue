@@ -25,7 +25,7 @@ const confirm = window.confirm.bind(window);
 const pages = ["收件箱", "自动回复", "回复记录", "我的邮箱"],
   icons = [Inbox, Workflow, History, Settings2];
 const state = ref<any>(),
-  page = ref(1),
+  page = ref(0),
   select = ref(0),
   modal = ref(""),
   f = ref<any>({}),
@@ -82,6 +82,7 @@ async function api(path, data?: any) {
     cache: "no-store",
   });
   if (r.status === 401) {
+    select.value = 0;
     state.value = null;
     modal.value = "";
     f.value = {};
@@ -100,6 +101,7 @@ async function load() {
       return;
     }
     state.value = data;
+    if (select.value && !box(select.value)) select.value = 0;
   }
   ready.value = true;
 }
@@ -114,27 +116,19 @@ async function act(fn) {
     busy.value = false;
   }
 }
-const route = ref(location.hash);
 const current = computed(() =>
-  box(Number(/^#mail\/(\d+)$/.exec(route.value)?.[1])),
+  page.value === 0 ? box(select.value) : undefined,
 );
-window.addEventListener("hashchange", () => {
-  route.value = location.hash;
-  close();
-});
-function enter(id) {
-  location.hash = "mail/" + id;
+const initial = ref("inbox");
+function enter(id: number, folder = "inbox") {
+  initial.value = folder;
+  select.value = id;
+  change(0);
 }
-function leave(n) {
-  const id = current.value?.id;
-  history.replaceState(null, "", location.pathname);
-  route.value = "";
-  change(n);
-  if (n === 1 || n === 2) select.value = id || 0;
-}
-function change(n) {
+function change(n: number) {
+  if (n !== 0) initial.value = "inbox";
+  if (n === 3) select.value = 0;
   page.value = n;
-  select.value = 0;
   filter.value = "";
 }
 function open(name, data: any = {}) {
@@ -221,10 +215,6 @@ async function toggle(r) {
     return;
   await save(r.aid + "/rule", { ...r, enabled: !r.enabled });
 }
-async function read(r) {
-  let body = await api(r.aid + "/read/" + r.id);
-  if (state.value) open("查看邮件", { ...r, body });
-}
 async function logout() {
   await api("logout", {});
   location.replace("/");
@@ -234,6 +224,11 @@ onMounted(() => {
     e.preventDefault();
     install.value = e;
   });
+  const legacy = /^#mail\/(\d+)$/.exec(location.hash);
+  if (legacy) {
+    history.replaceState(null, "", location.pathname + location.search);
+    enter(Number(legacy[1]));
+  }
   act(load);
   setInterval(() => {
     if (!busy.value && state.value && !document.hidden) load().catch(() => {});
@@ -300,208 +295,187 @@ onMounted(() => {
       </footer>
     </section>
   </main>
-  <div v-else :class="current ? 'workspace' : 'shell'">
+  <div v-else class="shell">
+    <div class="dock">
+      <img src="/icon192.png" alt="MailFlow" />
+      <button
+        v-for="(p, j) in pages"
+        :title="p"
+        :aria-label="p"
+        :class="{ active: page === j }"
+        @click="change(j)"
+      >
+        <component :is="icons[j]" /><span>{{ p }}</span>
+      </button>
+      <button v-if="install" title="安装到桌面" @click="install.prompt()">
+        <Download />
+      </button>
+      <button title="退出登录" @click="act(logout)"><LogOut /></button>
+    </div>
+    <aside v-if="page !== 0">
+      <strong class="brand"><img src="/icon192.png" />MailFlow</strong>
+      <button class="primary write" @click="open('写邮件')">
+        <Pencil />写邮件
+      </button>
+      <strong class="sectionTitle">{{ pages[page] }}</strong>
+      <div class="side">
+        <small>已连接邮箱</small
+        ><button
+          v-for="a in accounts"
+          :key="a.id"
+          :class="{ on: select === a.id }"
+          :title="a.email"
+          @click="enter(a.id)"
+        >
+          <i :class="{ ok: a.status === '正常' }"></i><span>{{ a.email }}</span>
+        </button>
+        <button @click="open('添加邮箱')"><Plus />添加邮箱</button>
+      </div>
+      <div class="bottom">
+        <small>{{ state.owner }}</small>
+      </div>
+    </aside>
     <Mailbox
-      v-if="current"
-      :key="current.id"
+      v-if="page === 0"
+      :key="select"
+      :initial="initial"
       :account="current"
       :accounts="accounts"
       :api="api"
       @switch="enter"
-      @leave="leave"
-      @write="open('写邮件', { aid: current.id, ...$event })"
-      @logout="act(logout)"
+      @write="open('写邮件', $event)"
+      @add="open('添加邮箱')"
     />
-    <template v-else>
-      <aside>
-        <strong class="brand"><img src="/icon192.png" />MailFlow</strong>
-        <button class="primary write" @click="open('写邮件')">
-          <Pencil />写邮件
-        </button>
-        <nav>
+    <article v-else>
+      <header>
+        <h1>{{ pages[page] }}</h1>
+        <div class="flex">
+          <button v-if="page === 1" @click="open('试运行')">
+            <FlaskConical />试运行
+          </button>
           <button
-            v-for="(p, j) in pages"
-            :class="{ on: page === j }"
-            @click="change(j)"
+            v-if="page !== 2"
+            class="primary"
+            @click="open(['写邮件', '新建规则', '', '添加邮箱'][page])"
           >
-            <component :is="icons[j]" />{{ p }}
-          </button>
-        </nav>
-        <div class="side">
-          <small>已连接邮箱</small
-          ><button v-for="a in accounts" @click="enter(a.id)">
-            <i :class="{ ok: a.status === '正常' }"></i
-            ><span>{{ a.email }}</span>
-          </button>
-          <button @click="open('添加邮箱')"><Plus />添加邮箱</button>
-        </div>
-        <div class="bottom">
-          <button v-if="install" @click="install.prompt()">
-            <Download />安装到桌面</button
-          ><button title="退出登录" @click="act(logout)">
-            <LogOut /><span>{{ state.owner }}</span>
+            <Plus />{{ ["写邮件", "新建规则", "", "添加邮箱"][page] }}
           </button>
         </div>
-      </aside>
-      <article>
-        <header>
-          <h1>{{ pages[page] }}</h1>
-          <div class="flex">
-            <button v-if="page === 1" @click="open('试运行')">
-              <FlaskConical />试运行
-            </button>
-            <button
-              v-if="page !== 2"
-              class="primary"
-              @click="open(['写邮件', '新建规则', '', '添加邮箱'][page])"
-            >
-              <Plus />{{ ["写邮件", "新建规则", "", "添加邮箱"][page] }}
-            </button>
-            <button class="mobile" title="退出" @click="act(logout)">
-              <LogOut />
-            </button>
-          </div>
-        </header>
-        <div class="banner" v-if="page === 1">
-          <Cloud />
-          <div>
-            <b>服务器自动回复</b>
-            <p>
-              优先级数字越小越先执行。每封来信只匹配一条规则，同一邮箱对同一发件人
-              24 小时内最多回复一次。
-            </p>
-          </div>
+      </header>
+      <div class="banner" v-if="page === 1">
+        <Cloud />
+        <div>
+          <b>服务器自动回复</b>
+          <p>
+            优先级数字越小越先执行。每封来信只匹配一条规则，同一邮箱对同一发件人
+            24 小时内最多回复一次。
+          </p>
         </div>
-        <div class="toolbar">
-          <select
-            v-if="page !== 3"
-            v-model="select"
-            @change="page === 0 && select && enter(select)"
-          >
-            <option :value="0">全部邮箱</option>
-            <option v-for="a in accounts" :value="a.id">{{ a.email }}</option>
-          </select>
-          <div class="search">
-            <Search /><input placeholder="搜索当前列表" v-model="filter" />
-          </div>
-          <button
-            v-if="page === 0"
-            :disabled="busy"
-            @click="
-              act(async () => {
-                for (const a of accounts)
-                  if (!select || a.id === select) await api(a.id + '/sync', {});
-                notice('已请求同步，列表会自动刷新');
-              })
-            "
-          >
-            <RefreshCw />同步
+      </div>
+      <div class="toolbar">
+        <select v-if="page !== 3" v-model="select">
+          <option :value="0">全部邮箱</option>
+          <option v-for="a in accounts" :value="a.id">{{ a.email }}</option>
+        </select>
+        <div class="search">
+          <Search /><input placeholder="搜索当前列表" v-model="filter" />
+        </div>
+      </div>
+      <section class="list">
+        <div class="empty" v-if="!rows.length">
+          <component :is="icons[page]" />
+          <h2>
+            {{
+              filter
+                ? "没有匹配结果"
+                : [
+                    "暂时没有邮件",
+                    "还没有自动回复规则",
+                    "暂无回复记录",
+                    "暂无邮箱",
+                  ][page]
+            }}
+          </h2>
+          <p v-if="page === 1 && !filter">
+            填写一个邮箱地址或域名，再写下要回复的内容。
+          </p>
+          <button v-if="page === 1" @click="open('新建规则')">
+            <Plus />新建规则
           </button>
         </div>
-        <section class="list">
-          <div class="empty" v-if="!rows.length">
-            <component :is="icons[page]" />
-            <h2>
-              {{
-                filter
-                  ? "没有匹配结果"
-                  : [
-                      "暂时没有邮件",
-                      "还没有自动回复规则",
-                      "暂无回复记录",
-                      "暂无邮箱",
-                    ][page]
-              }}
-            </h2>
-            <p v-if="page === 1 && !filter">
-              填写一个邮箱地址或域名，再写下要回复的内容。
-            </p>
-            <button v-if="page === 1" @click="open('新建规则')">
-              <Plus />新建规则
-            </button>
-          </div>
-          <div class="row" v-for="r in rows" :key="r.id">
-            <template v-if="page === 1"
-              ><div class="badge">{{ r.priority }}</div>
-              <div class="grow">
-                <b>{{ r.name }}</b>
-                <p>
-                  {{ box(r.aid)?.email }} · 来自 {{ r.target }}
-                  {{ r.keyword ? " · 主题含「" + r.keyword + "」" : "" }}
-                </p>
-                <small>{{ r.body.slice(0, 80) }}</small>
-              </div>
-              <div class="flex">
-                <button
-                  class="toggle"
-                  :class="{ active: r.enabled }"
-                  @click="act(() => toggle(r))"
-                >
-                  {{ r.enabled ? "已启用" : "已停用" }}
-                </button>
-                <button title="编辑" @click="edit(r)"><Pencil /></button
-                ><button
-                  title="删除"
-                  @click="
-                    confirm('删除这条规则？') &&
-                    act(() => save(r.aid + '/remove/' + r.id, {}, '已删除'))
-                  "
-                >
-                  <Trash2 />
-                </button></div
-            ></template>
-            <template v-else-if="page === 0"
-              ><button class="letter" @click="act(() => read(r))">
-                <div class="grow">
-                  <b>{{ r.subject || "无主题" }}</b>
-                  <p>{{ r.sender }} → {{ box(r.aid)?.email }}</p>
-                </div>
-                <small>{{ local(r.received) }}</small><ChevronRight /></button
-            ></template>
-            <template v-else-if="page === 2"
-              ><div class="grow">
-                <b>{{ r.name }} · {{ r.result }}</b>
-                <p>{{ box(r.aid)?.email }} → {{ r.sender }}</p>
-              </div>
-              <small>{{ local(r.ts) }}</small></template
-            >
-            <template v-else
-              ><div class="grow">
-                <button class="openbox" @click="enter(r.id)">
-                  {{ r.email }} <ChevronRight />
-                </button>
-                <p>
-                  {{ names[r.kind] }} · {{ r.status }} · {{ local(r.checked) }}
-                </p>
-              </div>
-              <button @click="act(() => save(r.id + '/sync', {}, '等待同步'))">
-                <RefreshCw />同步
-              </button>
+        <div class="row" v-for="r in rows" :key="r.id">
+          <template v-if="page === 1"
+            ><div class="badge">{{ r.priority }}</div>
+            <div class="grow">
+              <b>{{ r.name }}</b>
+              <p>
+                {{ box(r.aid)?.email }} · 来自 {{ r.target }}
+                {{ r.keyword ? " · 主题含「" + r.keyword + "」" : "" }}
+              </p>
+              <small>{{ r.body.slice(0, 80) }}</small>
+            </div>
+            <div class="flex">
               <button
-                v-if="r.kind !== 'corp'"
+                class="toggle"
+                :class="{ active: r.enabled }"
+                @click="act(() => toggle(r))"
+              >
+                {{ r.enabled ? "已启用" : "已停用" }}
+              </button>
+              <button title="编辑" @click="edit(r)"><Pencil /></button
+              ><button
+                title="删除"
                 @click="
-                  confirm(
-                    '解除绑定会删除平台内此邮箱的规则、索引和回复记录，原邮箱不受影响。确认解绑？',
-                  ) && act(() => save(r.id + '/disconnect', {}, '已解绑'))
+                  confirm('删除这条规则？') &&
+                  act(() => save(r.aid + '/remove/' + r.id, {}, '已删除'))
                 "
               >
-                解绑
-              </button></template
+                <Trash2 />
+              </button></div
+          ></template>
+          <template v-else-if="page === 2"
+            ><div class="grow">
+              <b>{{ r.name }} · {{ r.result }}</b>
+              <p>{{ box(r.aid)?.email }} → {{ r.sender }}</p>
+            </div>
+            <small>{{ local(r.ts) }}</small></template
+          >
+          <template v-else
+            ><div class="grow">
+              <button class="openbox" @click="enter(r.id)">
+                {{ r.email }} <ChevronRight />
+              </button>
+              <p>
+                {{ names[r.kind] }} · {{ r.status }} · {{ local(r.checked) }}
+              </p>
+            </div>
+            <button @click="act(() => save(r.id + '/sync', {}, '等待同步'))">
+              <RefreshCw />同步
+            </button>
+            <button
+              v-if="r.kind !== 'corp'"
+              @click="
+                confirm(
+                  '解除绑定会删除平台内此邮箱的规则、索引和回复记录，原邮箱不受影响。确认解绑？',
+                ) && act(() => save(r.id + '/disconnect', {}, '已解绑'))
+              "
             >
-          </div>
-        </section>
-        <p class="hint">
-          {{
-            [
-              "最多显示最近 150 封，打开邮件不会标记已读。",
-              "每个邮箱每天最多自动回复 50 封。请先停用其他平台上的重复规则。",
-              "保留最近 30 天，最多显示 150 条。已提交表示发信服务已接受请求。",
-              "正常情况下约每分钟同步一次。更换密码后请重新登录，授权码变更时重新添加对应邮箱。",
-            ][page]
-          }}
-        </p>
-      </article>
-    </template>
+              解绑
+            </button></template
+          >
+        </div>
+      </section>
+      <p class="hint">
+        {{
+          [
+            "最多显示最近 150 封，打开邮件不会标记已读。",
+            "每个邮箱每天最多自动回复 50 封。请先停用其他平台上的重复规则。",
+            "保留最近 30 天，最多显示 150 条。已提交表示发信服务已接受请求。",
+            "正常情况下约每分钟同步一次。更换密码后请重新登录，授权码变更时重新添加对应邮箱。",
+          ][page]
+        }}
+      </p>
+    </article>
     <div v-if="modal" class="overlay">
       <form class="dialog" @submit.prevent="act(submit)">
         <header>
@@ -550,27 +524,12 @@ onMounted(() => {
             }}
           </p></template
         >
-        <template v-else-if="modal === '查看邮件'"
-          ><h3>{{ f.subject }}</h3>
-          <small>{{ f.sender }} · {{ local(f.received) }}</small>
-          <pre>{{ f.body }}</pre>
-          <button
-            type="button"
-            class="primary"
-            @click="
-              open('写邮件', {
-                aid: f.aid,
-                to: f.sender,
-                subject: 'Re: ' + f.subject,
-              })
-            "
-          >
-            回复
-          </button></template
-        >
         <template v-else>
           <label
-            >使用邮箱<select v-model="f.aid" :disabled="!!f.id || !!current">
+            >使用邮箱<select
+              v-model="f.aid"
+              :disabled="!!f.id || !!f.locked || !!current"
+            >
               <option v-for="a in accounts" :value="a.id">{{ a.email }}</option>
             </select></label
           >
@@ -639,7 +598,6 @@ onMounted(() => {
           </template></template
         >
         <button
-          v-if="modal !== '查看邮件'"
           class="primary big"
           :disabled="busy || (f.provider === 'outlook' && !state.ms)"
         >

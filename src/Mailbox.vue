@@ -9,10 +9,6 @@ import {
   Folder,
   SquarePen,
   Mail,
-  Workflow,
-  History,
-  Settings,
-  LogOut,
   Search,
   RefreshCw,
   ChevronLeft,
@@ -21,7 +17,8 @@ import {
   Forward,
   Info,
   ArrowLeft,
-  ChevronDown,
+  Plus,
+  Filter,
   Menu,
   MailOpen,
   MailSearch,
@@ -29,8 +26,8 @@ import {
   Check,
   ArrowDownWideNarrow,
 } from "lucide-vue-next";
-const props = defineProps(["account", "accounts", "api"]);
-const emit = defineEmits(["switch", "leave", "write", "logout"]);
+const props = defineProps(["account", "accounts", "api", "initial"]);
+const emit = defineEmits(["switch", "write", "add"]);
 const folders = [
   ["inbox", "收件箱", Inbox],
   ["drafts", "草稿箱", FilePenLine],
@@ -39,7 +36,7 @@ const folders = [
   ["deleteditems", "已删除邮件", Trash2],
   ["templates", "Templates", Folder],
 ];
-const folder = ref("inbox"),
+const folder = ref(props.initial || "inbox"),
   num = ref(0),
   query = ref(""),
   items = ref<any[]>([]),
@@ -96,8 +93,24 @@ function clear() {
   reading.value = false;
   copied.value = false;
 }
-const request = (data) =>
-  props.api(props.account.id + "/folder", { folder: folder.value, ...data });
+const label = (m) =>
+  outgoing.value ? m.to || "未填收件人" : m.name || m.sender || "未知发件人";
+const color = (m) =>
+  ["#9177ee", "#369bbb", "#bb396e", "#427add", "#288c7c", "#c57420"][
+    label(m).charCodeAt(0) % 6
+  ];
+const combined = computed(() => !props.account);
+const expanded = ref(true);
+const quick = [
+  ["inbox", "所有收件箱", Inbox],
+  ["drafts", "所有草稿箱", FilePenLine],
+  ["sentitems", "所有已发送", Send],
+];
+function shortcut(key) {
+  if (props.account) emit("switch", 0, key);
+  else go(key);
+}
+const failures = ref("");
 async function show(m, focus = true) {
   clear();
   const id = preview;
@@ -105,8 +118,14 @@ async function show(m, focus = true) {
   reading.value = true;
   if (focus) pane.value = "read";
   try {
-    const text = await request({ key: m.id });
-    if (id === preview) body.value = text;
+    const text = await props.api(m.aid + "/folder", {
+      folder: folder.value,
+      key: m.id,
+    });
+    if (id === preview) {
+      body.value = text;
+      m.snippet = text.slice(0, 120);
+    }
   } catch (e) {
     if (id === preview) problem.value = e.message;
   } finally {
@@ -118,13 +137,39 @@ async function fetchList(quiet = false) {
   if (!quiet) loading.value = true;
   error.value = "";
   try {
-    const data = await request({ page: num.value });
+    const list = [],
+      failed = [];
+    const boxes = props.account ? [props.account] : props.accounts;
+    let hasMore = false;
+    const path = folder.value;
+    for (const a of boxes) {
+      if (id !== sequence) return;
+      try {
+        const data = await props.api(a.id + "/folder", {
+          folder: path,
+          page: num.value,
+        });
+        if (id !== sequence) return;
+        hasMore ||= data.more;
+        for (const m of data.items)
+          list.push({
+            ...m,
+            aid: a.id,
+            mailbox: a.email,
+            uid: a.id + ":" + m.id,
+          });
+      } catch (e) {
+        if (!combined.value) throw e;
+        failed.push(a.email);
+      }
+    }
     if (id !== sequence) return;
-    items.value = data.items;
-    more.value = data.more;
-    if (picked.value && !visible.value.some((x) => x.id === picked.value.id))
+    failures.value = failed.length ? "未能读取 " + failed.join("、") : "";
+    items.value = list.sort((a, b) => b.received - a.received);
+    more.value = !combined.value && hasMore;
+    if (picked.value && !visible.value.some((x) => x.uid === picked.value.uid))
       clear();
-    if (!picked.value && visible.value.length && window.innerWidth > 800)
+    if (!picked.value && visible.value.length && window.innerWidth > 940)
       show(visible.value[0], false);
   } catch (e) {
     if (id === sequence) error.value = e.message;
@@ -145,11 +190,13 @@ function go(f, n = 0) {
   fetchList();
 }
 watch([query, unread], () => {
-  if (!visible.value.some((m) => m.id === picked.value?.id)) clear();
+  if (!visible.value.some((m) => m.uid === picked.value?.uid)) clear();
 });
 function write(forward = false) {
   const m = picked.value;
   emit("write", {
+    aid: m.aid,
+    locked: true,
     to: forward ? "" : m.sender,
     subject: (
       (forward ? "Fwd: " : "Re: ") +
@@ -198,72 +245,105 @@ onUnmounted(() => {
 </script>
 <template>
   <div class="desk" :data-pane="pane">
-    <div class="rail">
-      <button title="返回 MailFlow" @click="emit('leave', 3)">
-        <img src="/icon192.png" alt="MailFlow" />
-      </button>
-      <button class="new" @click="emit('write', {})">
-        <SquarePen />写邮件
-      </button>
-      <button class="active" @click="pane = 'folders'"><Mail />邮件</button>
-      <button @click="emit('leave', 1)"><Workflow />自动回复</button>
-      <button @click="emit('leave', 2)"><History />回复记录</button>
-      <button @click="emit('leave', 3)"><Settings />我的邮箱</button>
-      <button class="logout" @click="emit('logout')"><LogOut />退出</button>
-    </div>
     <div class="folders">
-      <div class="bar account">
-        <select
-          aria-label="切换邮箱"
-          :value="account.id"
-          @change="emit('switch', Number($event.target.value))"
-        >
-          <option v-for="a in accounts" :value="a.id">
-            {{ a.email }}
-          </option></select
-        ><ChevronDown />
-      </div>
-      <button
-        v-for="f in folders.filter(
-          (v) => v[0] !== 'templates' || account.kind === 'corp',
-        )"
-        :key="f[0]"
-        :class="{ sel: folder === f[0] }"
-        @click="go(f[0])"
-      >
-        <component :is="f[2]" />{{ f[1] }}
+      <button class="compact" @click="pane = 'list'">
+        <ArrowLeft />返回邮件列表
       </button>
-      <div class="sync">
-        <i :class="{ good: account.status === '正常' }"></i
-        >{{ account.status === "正常" ? "同步正常" : account.status }} ·
+      <div class="bar tools">
+        <button title="写邮件" @click="emit('write', {})"><SquarePen /></button
+        ><button title="刷新" :disabled="loading" @click="fetchList()">
+          <RefreshCw :class="{ spin: loading }" />
+        </button>
+      </div>
+      <div class="find">
+        <Search /><input
+          type="search"
+          placeholder="搜索本页邮件"
+          aria-label="搜索邮件"
+          v-model="query"
+          @keydown.enter="pane = 'list'"
+        />
+      </div>
+      <div class="tree">
+        <small>快捷文件夹</small>
+        <button
+          v-for="f in quick"
+          :key="f[0]"
+          :class="{ sel: combined && folder === f[0] }"
+          @click="shortcut(f[0])"
+        >
+          <component :is="f[2]" />{{ f[1] }}
+        </button>
+        <small
+          >邮箱<button title="添加邮箱" @click="emit('add')"><Plus /></button
+        ></small>
+        <template v-for="a in accounts" :key="a.id">
+          <button
+            class="address"
+            :class="{ chosen: a.id === account?.id }"
+            :title="a.email"
+            @click="
+              a.id === account?.id
+                ? (expanded = !expanded)
+                : emit('switch', a.id)
+            "
+          >
+            <ChevronRight
+              :class="{ down: a.id === account?.id && expanded }"
+            /><em :class="a.kind">{{
+              { corp: "企", outlook: "O", qq: "Q", "163": "163" }[a.kind]
+            }}</em
+            ><span>{{ a.email }}</span>
+          </button>
+          <div v-if="a.id === account?.id && expanded" class="branch">
+            <button
+              v-for="f in folders.filter(
+                (v) => v[0] !== 'templates' || a.kind === 'corp',
+              )"
+              :key="f[0]"
+              :class="{ sel: folder === f[0] }"
+              @click="go(f[0])"
+            >
+              <component :is="f[2]" />{{ f[1] }}
+            </button>
+          </div>
+        </template>
+      </div>
+      <div class="sync" v-if="account">
+        <i :class="{ good: account.status === '正常' }" />{{ account.status }} ·
         {{ stamp(account.checked) }}
       </div>
+      <div v-else class="sync">合并查看 · 每个邮箱最近 30 封</div>
     </div>
     <div class="letters">
       <div class="bar">
-        <button class="compact" @click="pane = 'folders'"><Menu />文件夹</button
-        ><strong class="compact">{{ title }}</strong>
-        <button :class="{ lit: unread }" @click="unread = !unread">
-          <Mail />{{ unread ? "显示全部" : "仅未读" }}
+        <button class="compact" @click="pane = 'folders'">
+          <Menu />文件夹
         </button>
-        <button @click="reverse = !reverse">
-          <ArrowDownWideNarrow />{{ reverse ? "最早在前" : "最新在前" }}
+        <button
+          title="仅显示本页未读"
+          :aria-pressed="unread"
+          :class="{ lit: unread }"
+          @click="unread = !unread"
+        >
+          <Filter />
         </button>
-        <button :disabled="loading" @click="fetchList()">
-          <RefreshCw :class="{ spin: loading }" />刷新
+        <strong class="listTitle"
+          >{{ combined ? quick.find((q) => q[0] === folder)?.[1] : title
+          }}{{ unread ? " · 未读" : "" }}</strong
+        >
+        <button
+          :title="reverse ? '最早在前' : '最新在前'"
+          :class="{ lit: reverse }"
+          @click="reverse = !reverse"
+        >
+          <ArrowDownWideNarrow />
         </button>
         <button class="compact" @click="emit('write', {})">
           <SquarePen />写信
         </button>
       </div>
-      <div class="find">
-        <Search /><input
-          v-model="query"
-          type="search"
-          placeholder="搜索本页主题或地址"
-          aria-label="搜索本页邮件"
-        />
-      </div>
+      <div class="warn" v-if="failures">{{ failures }}</div>
       <div class="scroll" :key="folder + num">
         <div v-if="error" class="note">
           {{ error }}<button @click="fetchList()">重试</button>
@@ -279,20 +359,24 @@ onUnmounted(() => {
         </div>
         <button
           v-for="m in visible"
-          :key="m.id"
+          :key="m.uid"
           class="line"
-          :class="{ sel: picked?.id === m.id, fresh: m.unread }"
+          :class="{ sel: picked?.uid === m.uid, fresh: m.unread }"
           @click="show(m)"
         >
-          <span
-            ><span>{{
-              outgoing
-                ? m.to || "未填收件人"
-                : m.name || m.sender || "未知发件人"
-            }}</span
-            ><time>{{ stamp(m.received) }}</time></span
-          >
-          <b>{{ m.subject || "（无主题）" }}</b>
+          <div class="initial" :style="{ backgroundColor: color(m) }">
+            {{ label(m).slice(0, 1).toUpperCase() }}
+          </div>
+          <div class="summary">
+            <strong>{{ label(m) }}</strong
+            ><b>{{ m.subject || "（无主题）" }}</b>
+            <div>
+              <span>{{
+                combined ? m.mailbox : m.snippet || m.sender || m.mailbox
+              }}</span
+              ><time>{{ stamp(m.received) }}</time>
+            </div>
+          </div>
         </button>
       </div>
       <div class="pager">
@@ -338,34 +422,39 @@ onUnmounted(() => {
           }}
         </button>
       </div>
-      <div class="scroll paper" v-if="picked" :key="picked.id">
-        <h2>{{ picked.subject || "（无主题）" }}</h2>
-        <div class="meta">
-          <div class="avatar">
-            {{
-              (picked.name || picked.sender || "?").slice(0, 1).toUpperCase()
-            }}
-          </div>
-          <div>
-            <b>{{ picked.name || picked.sender }}</b>
-            <span v-if="picked.name">{{ picked.sender }}</span>
+      <div class="scroll paper" v-if="picked" :key="picked.uid">
+        <div class="headline">
+          <h2>{{ picked.subject || "（无主题）" }}</h2>
+          <span>{{ picked.mailbox }}</span>
+        </div>
+        <div class="sheet">
+          <div class="meta">
+            <div class="avatar">
+              {{
+                (picked.name || picked.sender || "?").slice(0, 1).toUpperCase()
+              }}
+            </div>
             <div>
-              {{ stamp(picked.received, true) }} ·
-              <button @click="details = !details">
-                {{ details ? "收起详情" : "邮件详情" }}
-              </button>
+              <b>{{ picked.name || picked.sender }}</b>
+              <span v-if="picked.name">{{ picked.sender }}</span>
+              <div>
+                {{ stamp(picked.received, true) }} ·
+                <button @click="details = !details">
+                  {{ details ? "收起详情" : "邮件详情" }}
+                </button>
+              </div>
             </div>
           </div>
+          <div v-if="details" class="info">
+            发件人　{{ picked.sender }}<br />收件人　{{ picked.to || "未提供"
+            }}<br />邮箱　{{ picked.mailbox }} / {{ title }}
+          </div>
+          <p v-if="reading">正在读取正文…</p>
+          <p v-else-if="problem">
+            {{ problem }}<button @click="show(picked)">重试</button>
+          </p>
+          <pre v-else>{{ body || "（无可显示的纯文本正文）" }}</pre>
         </div>
-        <div v-if="details" class="info">
-          发件人　{{ picked.sender }}<br />收件人　{{ picked.to || "未提供"
-          }}<br />邮箱　{{ account.email }} / {{ title }}
-        </div>
-        <p v-if="reading">正在读取正文…</p>
-        <p v-else-if="problem">
-          {{ problem }}<button @click="show(picked)">重试</button>
-        </p>
-        <pre v-else>{{ body || "（无可显示的纯文本正文）" }}</pre>
       </div>
       <div v-else class="note"><MailOpen />选择一封邮件阅读</div>
     </div>
@@ -374,11 +463,13 @@ onUnmounted(() => {
 <style scoped>
 .desk {
   --border: 1px solid #d9e0e4;
-  --blue: #007eaf;
+  --blue: #2156e6;
   display: grid;
   grid-template-columns:
-    76px clamp(220px, 20vw, 340px) clamp(304px, 29vw, 510px)
+    clamp(200px, 16vw, 310px) clamp(286px, 26vw, 510px)
     minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
   height: 100dvh;
   overflow: hidden;
   background: white;
@@ -409,15 +500,6 @@ onUnmounted(() => {
   opacity: 0.38;
   cursor: default;
 }
-.rail {
-  background: #2d3b41;
-  color: white;
-}
-.rail img {
-  width: 39px;
-  border-radius: 10px;
-}
-.rail button,
 .bar button {
   flex-direction: column;
   gap: 4px;
@@ -425,23 +507,10 @@ onUnmounted(() => {
   font-size: 12px;
   flex: none;
 }
-.rail svg,
 .bar svg {
   width: 20px;
   height: 20px;
   stroke-width: 2.2;
-}
-.rail .new {
-  color: #4bc6ff;
-}
-.rail .active,
-.rail button:hover:not(:disabled) {
-  background: #42555e;
-  color: white;
-}
-.rail .logout {
-  margin-top: auto;
-  color: #ffaca8;
 }
 .bar,
 .pager,
@@ -463,37 +532,6 @@ onUnmounted(() => {
   min-height: 0;
   height: 100%;
   padding: 4px 8px;
-}
-.account {
-  padding: 0 12px;
-  position: relative;
-}
-.account select {
-  background: none;
-  appearance: none;
-  border: 0;
-  font-weight: 650;
-  text-align: center;
-  font-size: 14px;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  padding: 10px 22px 10px 0;
-}
-.account svg {
-  position: absolute;
-  right: 10px;
-  pointer-events: none;
-  width: 16px;
-}
-.folders > button {
-  justify-content: flex-start;
-  gap: 10px;
-  padding: 10px 17px;
-  border-bottom: 1px solid #edf0f2;
-  font-size: 15px;
-}
-.desk .sel {
-  background: #e9f8ff;
 }
 .sync,
 .pager {
@@ -534,54 +572,6 @@ onUnmounted(() => {
   overflow: auto;
   flex: 1;
   min-height: 0;
-}
-.line {
-  display: block;
-  width: 100%;
-  text-align: left;
-  position: relative;
-}
-.letters .line {
-  border-bottom: 1px solid #edf0f2;
-  padding: 7px 14px 9px 24px;
-}
-.line.sel {
-  box-shadow: inset 3px 0 #80d5ff;
-}
-.line > span {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  color: #69747a;
-  font-size: 13px;
-  margin-bottom: 6px;
-}
-.line time {
-  flex: none;
-  font-size: 12px;
-}
-.line span span,
-.line b {
-  display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.line b {
-  font-weight: 400;
-}
-.fresh b {
-  font-weight: 650;
-}
-.fresh:before {
-  content: "";
-  position: absolute;
-  left: 11px;
-  bottom: 16px;
-  background: #009eda;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
 }
 .pager span {
   margin-right: auto;
@@ -669,9 +659,9 @@ onUnmounted(() => {
     transform: rotate(360deg);
   }
 }
-@media (max-width: 1050px) {
+@media (max-width: 1130px) {
   .desk {
-    grid-template-columns: 68px 196px 273px minmax(0, 1fr);
+    grid-template-columns: 172px 239px minmax(0, 1fr);
   }
   .bar {
     gap: 0;
@@ -685,12 +675,16 @@ onUnmounted(() => {
 }
 @media (max-width: 800px) {
   .desk {
-    grid-template-columns: 72px minmax(0, 1fr);
+    height: calc(100dvh - 64px - env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 940px) {
+  .desk {
+    grid-template-columns: minmax(0, 1fr);
   }
   .desk .compact {
     display: flex;
   }
-  .desk:not([data-pane="folders"]) .rail,
   .desk:not([data-pane="folders"]) .folders,
   .desk:not([data-pane="list"]) .letters,
   .desk:not([data-pane="read"]) .reader {
@@ -706,7 +700,6 @@ onUnmounted(() => {
   .account select {
     font-size: 14px;
   }
-  .rail,
   .folders {
     overflow: auto;
   }
@@ -724,6 +717,306 @@ onUnmounted(() => {
   }
   .letters .bar strong {
     white-space: nowrap;
+  }
+}
+</style>
+<style scoped>
+.desk {
+  --border: 1px solid #e0e3e8;
+  --blue: #2478ed;
+  color: #30363e;
+}
+.folders,
+.reader,
+.reader .bar,
+.tools {
+  background: #f5f6f8;
+}
+.tree {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.tree small {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 17px 18px 6px;
+  color: #838b94;
+  height: 24px;
+}
+.tree small button {
+  padding: 0;
+  color: #6f7b87;
+}
+.tree > button,
+.branch button {
+  padding: 8px 18px;
+  justify-content: flex-start;
+  width: 100%;
+  gap: 8px;
+  font-size: 13px;
+}
+.tree .address {
+  padding-left: 10px;
+  gap: 6px;
+}
+.address span,
+.summary strong,
+.summary b,
+.summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.address svg {
+  width: 14px;
+}
+.down {
+  transform: rotate(90deg);
+}
+.address em {
+  font: 700 11px/18px Arial;
+  border-radius: 5px;
+  text-align: center;
+  color: white;
+  background: #5286ed;
+  min-width: 18px;
+}
+.address .qq {
+  background: #10a59d;
+}
+.address .outlook {
+  background: #0677cd;
+}
+.address [class="163"] {
+  background: #ee5454;
+  min-width: 24px;
+}
+.tree .chosen {
+  background: #e4e7eb;
+  font-weight: 600;
+}
+.branch button {
+  padding-left: 36px;
+}
+.tree .sel {
+  color: #1269df;
+  background: #e5efff;
+}
+.tree svg {
+  width: 16px;
+  stroke-width: 1.7;
+}
+.bar {
+  height: 55px;
+  justify-content: flex-start;
+  border: 0;
+  padding: 0 14px;
+  gap: 10px;
+}
+.bar button {
+  min-width: 32px;
+  height: 32px;
+  background: white;
+  flex-direction: row;
+  gap: 5px;
+  border-radius: 18px;
+  padding: 0 10px;
+  color: #455265;
+}
+.bar svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.7;
+}
+.tools button,
+.letters .bar button:not(.compact) {
+  padding: 0;
+}
+.letters .bar {
+  background: white;
+  padding: 0 12px;
+  gap: 4px;
+}
+.listTitle {
+  font-size: 13px;
+  margin-right: auto;
+}
+.find {
+  height: 32px;
+  margin: 8px 14px 10px;
+  background: white;
+  border: var(--border);
+  border-radius: 18px;
+}
+.find input {
+  font-size: 13px;
+}
+.find svg {
+  width: 15px;
+}
+.letters .line {
+  display: flex;
+  gap: 11px;
+  padding: 14px 14px;
+  justify-content: flex-start;
+  width: 100%;
+  text-align: left;
+  align-items: flex-start;
+}
+.initial,
+.avatar {
+  width: 33px;
+  height: 33px;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  flex: none;
+  border-radius: 50%;
+  color: white;
+  background: #94a0af;
+}
+.summary {
+  flex: 1;
+  min-width: 0;
+}
+.summary strong,
+.summary b {
+  display: block;
+  font-weight: 500;
+}
+.summary strong {
+  font-size: 16px;
+  margin-bottom: 4px;
+}
+.summary b {
+  font-size: 13px;
+}
+.summary div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  color: #858c94;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.summary time {
+  flex: none;
+}
+.fresh strong,
+.fresh b {
+  font-weight: 700;
+}
+.fresh strong:before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2478ed;
+  margin-right: 6px;
+  vertical-align: 2px;
+}
+.letters button.line.sel,
+.letters button.line.sel:hover {
+  background: #2379ee;
+  color: #fff;
+}
+.sel .summary div {
+  color: #d2e6ff;
+}
+.sel .summary strong:before {
+  background: white;
+}
+.headline {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 3px 5px 14px;
+  flex-wrap: wrap;
+}
+.headline span {
+  font-size: 12px;
+  color: #7c848e;
+}
+.headline h2 {
+  letter-spacing: 0;
+  font-size: 19px;
+}
+.paper {
+  padding: 14px 18px;
+}
+.sheet {
+  border: var(--border);
+  border-radius: 6px;
+  background: white;
+  padding: 0 16px 18px;
+  min-height: 165px;
+}
+.meta {
+  border-bottom: 1px dashed #dee3ea;
+  padding: 14px 0;
+  margin: 0 0 16px;
+  line-height: 1.6;
+}
+.paper pre {
+  margin: 0;
+  font-size: 15px;
+}
+.warn {
+  font-size: 12px;
+  color: #914700;
+  padding: 8px 12px;
+  overflow-wrap: anywhere;
+  background: #fff6e6;
+}
+@media (min-width: 941px) {
+  .desk {
+    grid-template-columns: clamp(210px, 16vw, 306px) clamp(
+        284px,
+        24vw,
+        465px
+      ) minmax(0, 1fr);
+  }
+}
+@media (max-width: 940px) {
+  .bar {
+    gap: 5px;
+    padding: 0 6px;
+  }
+  .bar button {
+    font-size: 11px;
+    padding: 0 7px;
+  }
+  .reader .bar {
+    justify-content: space-evenly;
+  }
+  .paper {
+    padding: 10px;
+  }
+  .tools {
+    justify-content: center;
+  }
+  .find {
+    margin: 6px 12px;
+  }
+  .listTitle {
+    font-size: 12px;
+  }
+  .folders > .compact {
+    align-self: flex-start;
+  }
+}
+@media (max-width: 400px) {
+  .reader .bar button {
+    flex-direction: column;
+    background: none;
+    gap: 2px;
+    padding: 0 3px;
+    min-width: 38px;
   }
 }
 </style>
