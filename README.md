@@ -2,11 +2,13 @@
 
 # MailFlow · 自托管多邮箱工作台
 
-把企业邮箱、Outlook、QQ 和网易 163 的来信放进同一个收件箱。按账号查看未读、收发附件、管理自动回复。关掉电脑后，服务器仍会处理符合规则的新来信。
+把企业邮箱、Outlook、QQ 和网易 163 的来信放进同一个收件箱。按账号查看未读、收发附件、管理自动回复。使用服务器模式时，关掉电脑后服务器仍会处理符合规则的新来信。
 
 [下载桌面预览版](https://github.com/Alvis-gh/MailFlow/releases/tag/v1.0.0) · [使用指南](docs/USAGE.md) · [自建服务](docs/DEPLOYMENT.md) · [路线图](ROADMAP.md) · [参与开发](CONTRIBUTING.md) · [MIT](LICENSE)
 
-> **安装前请确认你有可用的 MailFlow 站点。** 桌面端需要联网，首次启动填写管理员提供的 HTTPS 地址。当前主账号使用企业邮箱登录，个人邮箱可在登录后绑定。项目不提供公共邮箱服务。
+**1.1 桌面端**支持本地独立运行，也可连接现有站点。首次选择、添加邮箱、展开侧栏和签名升级请看[桌面指南](docs/DESKTOP.md)。[开发构建](https://github.com/Alvis-gh/MailFlow/actions/workflows/desktop.yml)与正式发布分开。
+
+下表为 1.0.0 服务器版。使用它需要管理员提供的 HTTPS 站点和企业登录账号。项目不提供公共邮箱服务。
 
 ## 选择使用方式
 
@@ -31,7 +33,8 @@
 ```mermaid
 flowchart LR
   A[浏览器 / PWA] --> C[Nginx + Vue 3]
-  B[Tauri 2 桌面端] --> C
+  B[Tauri 2 桌面端] -->|服务器模式| C
+  B -->|本地模式| L[本机邮件引擎与 SQLite]
   C --> D[FastAPI]
   D --> E[(PostgreSQL)]
   F[Python 后台任务] --> E
@@ -39,7 +42,7 @@ flowchart LR
   F --> G
 ```
 
-目前依赖已有的 PostfixAdmin、Dovecot 和 ManageSieve 环境。管理员可先检查[部署前提与身份视图](docs/DEPLOYMENT.md)，再准备服务端。客户端与浏览器分别登录，共享同一服务器上的邮箱绑定、规则和记录。
+服务器模式依赖已有的 PostfixAdmin、Dovecot 和 ManageSieve 环境。管理员可先检查[部署前提与身份视图](docs/DEPLOYMENT.md)，再准备服务端。客户端与浏览器分别登录，共享同一服务器上的邮箱绑定、规则和记录。
 
 服务端可解密邮箱凭据，邮件索引和回复记录包含个人信息。部署前请阅读[安全说明](SECURITY.md)。公开反馈请只使用虚构地址与脱敏数据。
 
