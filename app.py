@@ -397,3 +397,15 @@ def browse(i: int, d: FolderRequest, req: Request):
         except Exception:
             err("读取失败，请刷新或检查邮箱授权")
         err()
+
+
+@app.post("/api/{i}/unread")
+def unread_count(i: int, req: Request):
+    from providers import inbox_unread
+
+    with db() as c:
+        a = account(c, user(c, req), i)
+        try:
+            return inbox_unread(a, c)
+        except Exception:
+            err("暂时无法读取未读数")

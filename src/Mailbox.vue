@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from "vue";
+import { mergePages } from "./merge.mjs";
+import { nextTick, ref, computed, onMounted, onUnmounted, watch } from "vue";
 import {
   Inbox,
   Send,
@@ -26,8 +27,8 @@ import {
   Check,
   ArrowDownWideNarrow,
 } from "lucide-vue-next";
-const props = defineProps(["account", "accounts", "api", "initial"]);
-const emit = defineEmits(["switch", "write", "add"]);
+const props = defineProps(["account", "accounts", "api", "initial", "counts"]);
+const emit = defineEmits(["switch", "write", "add", "refresh"]);
 const folders = [
   ["inbox", "收件箱", Inbox],
   ["drafts", "草稿箱", FilePenLine],
@@ -132,32 +133,74 @@ async function show(m, focus = true) {
     if (id === preview) reading.value = false;
   }
 }
-async function fetchList(quiet = false) {
+const streams = new Map();
+const nextBoxes = ref<number[]>([]);
+const listEl = ref<HTMLElement>();
+const appending = ref(false);
+const infinite = computed(() => combined.value && folder.value === "inbox");
+const total = computed(() =>
+  props.accounts.every((a) => props.counts[a.id] != null)
+    ? props.accounts.reduce((sum, a) => sum + props.counts[a.id], 0)
+    : null,
+);
+function nearEnd() {
+  const el = listEl.value;
+  if (
+    el &&
+    el.clientHeight &&
+    el.scrollHeight - el.scrollTop - el.clientHeight < 240 &&
+    infinite.value &&
+    nextBoxes.value.length &&
+    !appending.value &&
+    !loading.value &&
+    !failures.value &&
+    !error.value
+  )
+    fetchList(false, true);
+}
+async function fetchList(quiet = false, append = false) {
   const id = ++sequence;
-  if (!quiet) loading.value = true;
+  appending.value = append;
+  loading.value = !quiet && !append;
   error.value = "";
+  const failed = [];
+  const path = folder.value;
+  const boxes = props.account ? [props.account] : props.accounts;
+  const active = new Set(boxes.map((a) => a.id));
+  for (const key of streams.keys()) if (!active.has(key)) streams.delete(key);
   try {
-    const list = [],
-      failed = [];
-    const boxes = props.account ? [props.account] : props.accounts;
-    let hasMore = false;
-    const path = folder.value;
     for (const a of boxes) {
       if (id !== sequence) return;
+      if (append && !nextBoxes.value.includes(a.id)) continue;
+      const old = streams.get(a.id);
+      const page = append ? old.page + 1 : num.value;
       try {
-        const data = await props.api(a.id + "/folder", {
-          folder: path,
-          page: num.value,
-        });
+        const data = await props.api(a.id + "/folder", { folder: path, page });
         if (id !== sequence) return;
-        hasMore ||= data.more;
-        for (const m of data.items)
-          list.push({
+        const rows = new Map<string, any>();
+        for (const m of data.items) {
+          rows.set(m.id, {
             ...m,
             aid: a.id,
             mailbox: a.email,
             uid: a.id + ":" + m.id,
           });
+        }
+        // Keep older pages during background refresh, even when new mail shifts offsets.
+        if (infinite.value && old && (append || (quiet && old.page > 0))) {
+          for (const [key, row] of old.rows)
+            if (!rows.has(key)) rows.set(key, row);
+        }
+        if (quiet && old?.page > 0 && infinite.value)
+          streams.set(a.id, { ...old, rows });
+        else
+          streams.set(a.id, {
+            rows,
+            page,
+            more: infinite.value && data.more,
+            edge: data.items.at(-1)?.received ?? Infinity,
+          });
+        if (!combined.value) more.value = data.more;
       } catch (e) {
         if (!combined.value) throw e;
         failed.push(a.email);
@@ -165,19 +208,30 @@ async function fetchList(quiet = false) {
     }
     if (id !== sequence) return;
     failures.value = failed.length ? "未能读取 " + failed.join("、") : "";
-    items.value = list.sort((a, b) => b.received - a.received);
-    more.value = !combined.value && hasMore;
-    if (picked.value && !visible.value.some((x) => x.uid === picked.value.uid))
+    const merged = mergePages(streams);
+    items.value = merged.items;
+    nextBoxes.value = merged.next;
+    if (picked.value && !visible.value.some((m) => m.uid === picked.value.uid))
       clear();
     if (!picked.value && visible.value.length && window.innerWidth > 940)
       show(visible.value[0], false);
   } catch (e) {
     if (id === sequence) error.value = e.message;
   } finally {
-    if (id === sequence) loading.value = false;
+    if (id === sequence) {
+      appending.value = loading.value = false;
+      if (!query.value && !unread.value && !reverse.value) nextTick(nearEnd);
+    }
   }
 }
+function refresh() {
+  emit("refresh");
+  fetchList(true);
+}
 function go(f, n = 0) {
+  streams.clear();
+  nextBoxes.value = [];
+  failures.value = "";
   folder.value = f;
   num.value = n;
   items.value = [];
@@ -231,6 +285,7 @@ onMounted(() => {
     if (
       !document.hidden &&
       !loading.value &&
+      !appending.value &&
       !num.value &&
       folder.value === "inbox"
     )
@@ -251,14 +306,14 @@ onUnmounted(() => {
       </button>
       <div class="bar tools">
         <button title="写邮件" @click="emit('write', {})"><SquarePen /></button
-        ><button title="刷新" :disabled="loading" @click="fetchList()">
+        ><button title="刷新" :disabled="loading || appending" @click="refresh">
           <RefreshCw :class="{ spin: loading }" />
         </button>
       </div>
       <div class="find">
         <Search /><input
           type="search"
-          placeholder="搜索本页邮件"
+          placeholder="搜索当前列表邮件"
           aria-label="搜索邮件"
           v-model="query"
           @keydown.enter="pane = 'list'"
@@ -272,7 +327,10 @@ onUnmounted(() => {
           :class="{ sel: combined && folder === f[0] }"
           @click="shortcut(f[0])"
         >
-          <component :is="f[2]" />{{ f[1] }}
+          <component :is="f[2]" />{{ f[1]
+          }}<b class="badge" v-if="f[0] === 'inbox' && total != null"
+            >({{ total }})</b
+          >
         </button>
         <small
           >邮箱<button title="添加邮箱" @click="emit('add')"><Plus /></button
@@ -293,7 +351,14 @@ onUnmounted(() => {
             /><em :class="a.kind">{{
               { corp: "企", outlook: "O", qq: "Q", "163": "163" }[a.kind]
             }}</em
-            ><span>{{ a.email }}</span>
+            ><span>{{ a.email }}</span
+            ><b class="badge" title="收件箱未读">{{
+              counts[a.id] == null
+                ? counts[a.id] === null
+                  ? "—"
+                  : "…"
+                : "(" + counts[a.id] + ")"
+            }}</b>
           </button>
           <div v-if="a.id === account?.id && expanded" class="branch">
             <button
@@ -313,7 +378,13 @@ onUnmounted(() => {
         <i :class="{ good: account.status === '正常' }" />{{ account.status }} ·
         {{ stamp(account.checked) }}
       </div>
-      <div v-else class="sync">合并查看 · 每个邮箱最近 30 封</div>
+      <div v-else class="sync">
+        {{
+          infinite
+            ? "合并查看 · 向下滚动加载更多"
+            : "合并查看 · 每个邮箱最近 30 封"
+        }}
+      </div>
     </div>
     <div class="letters">
       <div class="bar">
@@ -321,7 +392,7 @@ onUnmounted(() => {
           <Menu />文件夹
         </button>
         <button
-          title="仅显示本页未读"
+          title="仅显示当前列表未读"
           :aria-pressed="unread"
           :class="{ lit: unread }"
           @click="unread = !unread"
@@ -343,8 +414,10 @@ onUnmounted(() => {
           <SquarePen />写信
         </button>
       </div>
-      <div class="warn" v-if="failures">{{ failures }}</div>
-      <div class="scroll" :key="folder + num">
+      <div class="warn" v-if="failures">
+        {{ failures }}<button @click="refresh">重试</button>
+      </div>
+      <div class="scroll" ref="listEl" @scroll="nearEnd" :key="folder + num">
         <div v-if="error" class="note">
           {{ error }}<button @click="fetchList()">重试</button>
         </div>
@@ -353,7 +426,7 @@ onUnmounted(() => {
             loading
               ? "正在读取邮件…"
               : query || unread
-                ? "本页没有匹配邮件"
+                ? "当前列表没有匹配邮件"
                 : "此文件夹暂无邮件"
           }}
         </div>
@@ -368,19 +441,32 @@ onUnmounted(() => {
             {{ label(m).slice(0, 1).toUpperCase() }}
           </div>
           <div class="summary">
-            <strong>{{ label(m) }}</strong
-            ><b>{{ m.subject || "（无主题）" }}</b>
+            <strong>{{ label(m) }}</strong><b>{{
+              m.subject || "（无主题）"
+            }}</b>
             <div>
               <span>{{
                 combined ? m.mailbox : m.snippet || m.sender || m.mailbox
-              }}</span
-              ><time>{{ stamp(m.received) }}</time>
+              }}</span><time>{{ stamp(m.received) }}</time>
             </div>
           </div>
         </button>
       </div>
-      <div class="pager">
-        <span>第 {{ num + 1 }} 页 · 本页 {{ visible.length }} 封</span
+      <div class="pager" v-if="infinite">
+        <span aria-live="polite">已显示 {{ visible.length }} 封</span>
+        <button
+          v-if="nextBoxes.length"
+          :disabled="appending || loading"
+          @click="fetchList(false, true)"
+        >
+          {{ appending ? "加载中…" : "加载更多" }}
+        </button>
+        <span v-else-if="!loading && !failures && items.length"
+          >已全部加载</span
+        >
+      </div>
+      <div class="pager" v-else-if="!combined">
+        <span>第 {{ num + 1 }} 页 · 当前列表 {{ visible.length }} 封</span
         ><button
           title="上一页"
           :disabled="!num || loading"
@@ -757,6 +843,11 @@ onUnmounted(() => {
   gap: 8px;
   font-size: 13px;
 }
+.tree .badge {
+  margin-left: auto;
+  color: #2879ef;
+  flex: none;
+}
 .tree .address {
   padding-left: 10px;
   gap: 6px;
@@ -975,11 +1066,9 @@ onUnmounted(() => {
 }
 @media (min-width: 941px) {
   .desk {
-    grid-template-columns: clamp(210px, 16vw, 306px) clamp(
-        284px,
-        24vw,
-        465px
-      ) minmax(0, 1fr);
+    grid-template-columns:
+      clamp(210px, 16vw, 306px) clamp(284px, 24vw, 465px)
+      minmax(0, 1fr);
   }
 }
 @media (max-width: 940px) {

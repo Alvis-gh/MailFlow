@@ -45,6 +45,27 @@ const names = {
   outlook: "Outlook",
 };
 const accounts = computed(() => state.value?.accounts || []);
+const counts = ref<Record<number, number | null>>({});
+const checked = new Map<number, number>();
+const pending = new Set<number>();
+async function updateCounts(force = false) {
+  for (const { id } of accounts.value) {
+    if (
+      pending.has(id) ||
+      (!force && Date.now() - (checked.get(id) || 0) < 60000)
+    )
+      continue;
+    pending.add(id);
+    try {
+      counts.value[id] = await api(id + "/unread", {});
+    } catch {
+      counts.value[id] = null;
+    } finally {
+      checked.set(id, Date.now());
+      pending.delete(id);
+    }
+  }
+}
 const box = (id: number) => accounts.value.find((a) => a.id === id);
 const local = (n: number) =>
   n
@@ -101,6 +122,7 @@ async function load() {
       return;
     }
     state.value = data;
+    updateCounts();
     if (select.value && !box(select.value)) select.value = 0;
   }
   ready.value = true;
@@ -327,7 +349,10 @@ onMounted(() => {
           :title="a.email"
           @click="enter(a.id)"
         >
-          <i :class="{ ok: a.status === '正常' }"></i><span>{{ a.email }}</span>
+          <i :class="{ ok: a.status === '正常' }"></i><span>{{ a.email }}</span
+          ><b v-if="counts[a.id] != null" style="color: #2879ef"
+            >({{ counts[a.id] }})</b
+          >
         </button>
         <button @click="open('添加邮箱')"><Plus />添加邮箱</button>
       </div>
@@ -339,6 +364,8 @@ onMounted(() => {
       v-if="page === 0"
       :key="select"
       :initial="initial"
+      :counts="counts"
+      @refresh="updateCounts(true)"
       :account="current"
       :accounts="accounts"
       :api="api"

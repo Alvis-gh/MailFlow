@@ -360,3 +360,18 @@ def folder_page(a, c, folder, page):
                 )
             )
         return {"items": list(reversed(items)), "more": first > 1}
+
+
+def inbox_unread(a, c):
+    if a["kind"] == "outlook":
+        return int(graph(access(a, c), "/mailFolders/inbox",
+                         params={"$select": "unreadItemCount"})["unreadItemCount"])
+    with inbox(a) as im:
+        ok, data = im.status("INBOX", "(UNSEEN)")
+        match = re.search(rb"UNSEEN\s+(\d+)", data[0], re.I) if ok == "OK" and data and data[0] else None
+        if match:
+            return int(match[1])
+        ok, data = im.search(None, "UNSEEN")
+        if ok != "OK":
+            raise ValueError()
+        return len(data[0].split())
