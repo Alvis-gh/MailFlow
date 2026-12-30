@@ -54,3 +54,7 @@ sudo -u mailhub psql -d mailhub -v ON_ERROR_STOP=1 -f schema.sql
 在 Microsoft Entra 注册 Web 应用，受支持账号选择任意组织目录及个人 Microsoft 账号。回调地址为 HUB_ORIGIN 加 /api/callback。使用 Microsoft Graph 委托权限 User.Read、Mail.Read、Mail.Send。MSAL 默认请求离线访问。每位用户分别同意授权。服务器配置 MS_ID。使用证书时，向 Entra 上传公钥，设置 MS_THUMBPRINT 为证书指纹（去掉冒号），在两个 systemd 服务的 [Service] 下加入 `LoadCredential=ms-client.key:/etc/mailflow/client.key`，路径指向仅 root 可读的 PEM 私钥。执行 daemon-reload 后重启两个服务。证书到期前需轮换。未配置指纹时可改用 MS_SECRET。不要将客户端密钥写入前端。
 
 参考 [Microsoft Graph 权限](https://learn.microsoft.com/graph/permissions-reference) 和 [应用注册说明](https://learn.microsoft.com/entra/identity-platform/quickstart-register-app)。
+
+## 独立邮箱视图
+
+点击已连接邮箱或「我的邮箱」中的地址打开分栏页。切换账号后回到对应收件箱。每页最多 30 封，搜索、未读筛选和排序作用于本页。文件夹直接读取原邮箱，预览不更改已读状态。回复和转发为纯文本，不附带原附件。手机上点「文件夹」切换账号，阅读时点「返回」回到列表。

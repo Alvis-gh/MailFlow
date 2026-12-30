@@ -217,13 +217,14 @@ class Text(HTMLParser):
         self.parts.append(data)
 
 
-def read(a, c, rid):
+def read(a, c, rid, folder="inbox"):
     if a["kind"] == "outlook":
         return graph(
             access(a, c), "/messages/" + quote(rid, safe=""), params={"$select": "body"}
         )["body"]["content"][:150000]
     validity, n = rid.split(":")
     with inbox(a) as im:
+        select_folder(im, folder)
         if validity != im.response("UIDVALIDITY")[1][0].decode():
             raise ValueError()
         row = im.uid("fetch", n, "(BODY.PEEK[]<0.2097152>)")[1][0]
@@ -238,3 +239,124 @@ def read(a, c, rid):
             p.feed(body)
             body = "\n".join(p.parts)
         return body[:150000]
+
+
+PAGE_SIZE = 30
+FOLDERS = {
+    "inbox": ("inbox",),
+    "drafts": ("drafts", "draft", "草稿箱"),
+    "sentitems": ("sent", "sent messages", "sent items", "已发送", "已发送邮件"),
+    "junkemail": ("junk", "spam", "junk e-mail", "垃圾邮件", "垃圾箱"),
+    "deleteditems": ("trash", "deleted", "deleted items", "已删除", "已删除邮件"),
+    "templates": ("templates", "模板"),
+}
+
+
+def select_folder(im, folder):
+    import base64
+
+    if folder == "inbox":
+        return None
+    names = FOLDERS[folder]
+    # Only use a name returned by this mailbox's LIST, never a client-provided path.
+    for row in im.list()[1]:
+        if not isinstance(row, bytes):
+            continue
+        match = re.fullmatch(rb'\(([^)]*)\) (?:NIL|"[^"]*") "?([^"\r\n]+)"?', row)
+        if not match:
+            continue
+        flags, raw = match.groups()
+        special = ("\\" + names[0]).encode() in flags.lower().split()
+        encoded = [
+            "&"
+            + base64.b64encode(n.encode("utf-16-be"))
+            .decode()
+            .rstrip("=")
+            .replace("/", ",")
+            + "-"
+            for n in names
+            if not n.isascii()
+        ]
+        if (
+            special
+            or raw.lower().decode("ascii", "ignore") in names
+            or raw.decode("ascii", "ignore") in encoded
+        ):
+            ok, count = im.select(b'"' + raw + b'"', readonly=True)
+            if ok != "OK":
+                raise ValueError()
+            return int(count[0])
+    raise LookupError()
+
+
+def folder_page(a, c, folder, page):
+    offset = page * PAGE_SIZE
+    items = []
+    outgoing = folder in ("sentitems", "drafts")
+    if a["kind"] == "outlook":
+        if folder == "templates":
+            raise LookupError()
+        options = {
+            "$top": PAGE_SIZE + 1,
+            "$skip": offset,
+            "$orderby": "receivedDateTime desc",
+            "$select": "id,subject,from,toRecipients,receivedDateTime,isRead",
+        }
+        data = graph(
+            access(a, c), "/mailFolders/" + folder + "/messages", params=options
+        )["value"]
+        for row in data[:PAGE_SIZE]:
+            sender = (row.get("from") or {}).get("emailAddress", {})
+            dest = ", ".join(
+                t["emailAddress"].get("address", "")
+                for t in row.get("toRecipients", [])
+            )
+            items.append(
+                dict(
+                    id=row["id"],
+                    sender=sender.get("address", ""),
+                    name=sender.get("name", ""),
+                    to=dest,
+                    subject=row.get("subject") or "",
+                    unread=not row["isRead"],
+                    received=datetime.fromisoformat(
+                        row["receivedDateTime"]
+                    ).timestamp(),
+                )
+            )
+        return {"items": items, "more": len(data) > PAGE_SIZE}
+    with inbox(a) as im:
+        count = select_folder(im, folder)
+        if count is None:
+            count = int(im.response("EXISTS")[1][0])
+        last = count - offset
+        if last <= 0:
+            return {"items": [], "more": False}
+        first = max(1, last - PAGE_SIZE + 1)
+        validity = im.response("UIDVALIDITY")[1][0].decode()
+        ok, rows = im.fetch(
+            f"{first}:{last}",
+            "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT)])",
+        )
+        if ok != "OK":
+            raise ValueError()
+        for row in rows:
+            if not isinstance(row, tuple):
+                continue
+            info, raw = row
+            msg = email.message_from_bytes(raw, policy=policy.default)
+            name, sender = email.utils.parseaddr(str(msg.get("From", "")))
+            uid = re.search(rb"UID (\d+)", info)[1].decode()
+            date = imaplib.Internaldate2tuple(info)
+            items.append(
+                dict(
+                    id=validity + ":" + uid,
+                    name=name,
+                    sender=sender,
+                    to=str(msg.get("To", ""))[:500],
+                    subject=str(msg.get("Subject", ""))[:500],
+                    received=time.mktime(date) if date else 0,
+                    unread=not outgoing and b"\\Seen" not in imaplib.ParseFlags(info),
+                )
+            )
+        return {"items": list(reversed(items)), "more": first > 1}

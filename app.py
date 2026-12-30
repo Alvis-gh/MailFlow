@@ -368,3 +368,32 @@ def refresh(i: int, req: Request):
         account(c, user(c, req), i)
         c.execute("update accounts set checked=0,status='等待同步' where id=%s", (i,))
     return True
+
+
+class FolderRequest(BaseModel):
+    folder: str = Field(max_length=20)
+    page: int = Field(default=0, ge=0, le=3000)
+    key: str = Field(default="", max_length=1024)
+
+
+@app.post("/api/{i}/folder")
+def browse(i: int, d: FolderRequest, req: Request):
+    from providers import FOLDERS, folder_page
+
+    if d.folder not in FOLDERS:
+        err()
+    with db() as c:
+        a = account(c, user(c, req), i)
+        try:
+            if not d.key:
+                return folder_page(a, c, d.folder, d.page)
+            import re
+
+            pattern = r"[a-zA-Z0-9_+=/-]+" if a["kind"] == "outlook" else r"\d+:\d+"
+            if re.fullmatch(pattern, d.key):
+                return read(a, c, d.key, d.folder)
+        except LookupError:
+            err("该邮箱未提供此文件夹")
+        except Exception:
+            err("读取失败，请刷新或检查邮箱授权")
+        err()
