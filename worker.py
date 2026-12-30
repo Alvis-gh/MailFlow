@@ -5,6 +5,8 @@ import socket
 import time
 from email.utils import parseaddr
 
+import httpx
+
 from app import db, identity, rules, rule_files
 from engine import guard, match
 from providers import DOMAIN, headers, reveal, send
@@ -64,15 +66,9 @@ def process(c, a, rid, ts, m):
         mid = str(m.get("Message-ID", "")).strip()
         reason = guard(
             m,
-            {
-                row["email"]
-                for row in c.execute(
-                    "select email from accounts where owner=%s", (a["owner"],)
-                )
-            },
-            outlook_recipient=a["email"] if a["kind"] == "outlook" else "",
+            a["email"],
+            outlook=a["kind"] == "outlook",
             corporate_domain=DOMAIN,
-            target=r["target"],
         )
         if not reason and a["kind"] == "corp" and sieve(a):
             reason = "原网页邮箱规则已启用"
@@ -104,6 +100,15 @@ def process(c, a, rid, ts, m):
         files = rule_files(c, i, r["id"], r["changed"]) if r.get("files") else []
         send(a, c, sender, "Re: " + subject[:180], r["body"], mid, files=files)
         status = "已提交"
+    except httpx.HTTPStatusError as exc:
+        status = "发送未确认，请检查原邮箱"
+        if a["kind"] == "outlook" and exc.response.status_code == 403:
+            try:
+                code = exc.response.json()["error"]["code"]
+            except (ValueError, KeyError, TypeError):
+                code = None
+            if code == "ErrorAccountSuspend":
+                status = "发送失败 · 微软限制发信，请登录 Outlook 网页版检查账号"
     except Exception:
         status = "发送未确认，请检查原邮箱"
     c.execute("update events set result=%s where id=%s", (status, event["id"]))

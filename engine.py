@@ -63,18 +63,16 @@ def _direct_brevo(m, sender, recipient, domain):
     )
 
 
-def guard(m, own, *, outlook_recipient="", corporate_domain="", target=""):
+def guard(m, recipient, *, outlook=False, corporate_domain=""):
     senders = getaddresses(m.get_all("From", []))
     if len(senders) != 1:
         return "发件人不唯一"
     sender = senders[0][1].lower()
-    direct = _direct_brevo(m, sender, outlook_recipient, corporate_domain)
-    if (
-        not address(sender)
-        or sender == outlook_recipient
-        or (sender in own and not (direct and target == sender))
-    ):
-        return "本人或地址无效"
+    if not address(sender):
+        return "发件地址无效"
+    if sender == recipient.lower():
+        return "发件人与收件邮箱相同"
+    direct = outlook and _direct_brevo(m, sender, recipient.lower(), corporate_domain)
     if not re.fullmatch(r"<[^<>\s]{1,500}>", str(m.get("Message-ID", "")).strip()):
         return "无有效邮件标识"
     if re.search(

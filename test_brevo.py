@@ -8,13 +8,13 @@ class DirectMail(unittest.TestCase):
     def setUp(self):
         self.sender = "staff@example.org"
         self.opts = {
-            "outlook_recipient": "test@outlook.com",
+            "recipient": "test@outlook.com",
             "corporate_domain": "example.org",
-            "target": self.sender,
+            "outlook": True,
         }
         self.m = EmailMessage()
         self.m["From"] = self.sender
-        self.m["To"] = self.opts["outlook_recipient"]
+        self.m["To"] = self.opts["recipient"]
         self.m["Message-ID"] = "<mail@example.org>"
         self.m["Authentication-Results"] = (
             "mx.microsoft.com 1; spf=pass (sender IP) smtp.mailfrom=ha.d.sender-sib.com; "
@@ -29,11 +29,9 @@ class DirectMail(unittest.TestCase):
             self.m[field] = "present"
 
     def test_direct(self):
-        self.assertFalse(guard(self.m, {self.sender}, **self.opts))
-        self.opts["target"] = "@example.org"
-        self.assertTrue(guard(self.m, {self.sender}, **self.opts))
-        self.assertFalse(guard(self.m, set(), **self.opts))
-        self.assertTrue(guard(self.m, set()))
+        self.assertFalse(guard(self.m, **self.opts))
+        self.opts["outlook"] = False
+        self.assertTrue(guard(self.m, **self.opts))
 
     def test_auth(self):
         auth = str(self.m["Authentication-Results"])
@@ -49,10 +47,10 @@ class DirectMail(unittest.TestCase):
             self.m.replace_header(
                 "Authentication-Results", auth.replace(token, token + ".other")
             )
-            self.assertTrue(guard(self.m, set(), **self.opts), token)
+            self.assertTrue(guard(self.m, **self.opts), token)
         self.m.replace_header("Authentication-Results", auth)
         self.m["Authentication-Results"] = auth
-        self.assertTrue(guard(self.m, set(), **self.opts))
+        self.assertTrue(guard(self.m, **self.opts))
 
     def test_suppression(self):
         for k, v in [
@@ -65,7 +63,7 @@ class DirectMail(unittest.TestCase):
             ("Reply-To", "other@example.org"),
         ]:
             self.m[k] = v
-            self.assertTrue(guard(self.m, set(), **self.opts), k)
+            self.assertTrue(guard(self.m, **self.opts), k)
             del self.m[k]
         self.m.replace_header("To", "another@outlook.com")
-        self.assertTrue(guard(self.m, set(), **self.opts))
+        self.assertTrue(guard(self.m, **self.opts))

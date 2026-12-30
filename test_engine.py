@@ -51,8 +51,8 @@ class Rules(unittest.TestCase):
         self.assertIsNone(match([rule], "a@example.org", "报价", 70))
 
     def test_prevention(self):
-        self.assertFalse(guard(self.m, set()))
-        self.assertTrue(guard(self.m, {"client@example.org"}))
+        self.assertFalse(guard(self.m, "receiver@example.org"))
+        self.assertTrue(guard(self.m, "CLIENT@example.org"))
         for k, v in [
             ("Auto-Submitted", "auto-replied"),
             ("X-Autoreply", "yes"),
@@ -63,12 +63,19 @@ class Rules(unittest.TestCase):
             ("Authentication-Results", "mx; dmarc=fail"),
         ]:
             self.m[k] = v
-            self.assertTrue(guard(self.m, set()), k)
+            self.assertTrue(guard(self.m, "receiver@example.org"), k)
             del self.m[k]
+
+    def test_cross_mailbox(self):
+        self.assertEqual(match([self.r], "client@example.org", "报价", 50), self.r)
+        self.assertFalse(guard(self.m, "other@example.net", outlook=True))
+        self.assertTrue(guard(self.m, "client@example.org", outlook=True))
+        self.m["X-Auto-Response-Suppress"] = "All"
+        self.assertTrue(guard(self.m, "other@example.net", outlook=True))
 
     def test_system(self):
         self.m.replace_header("From", "no-reply@example.org")
-        self.assertTrue(guard(self.m, set()))
+        self.assertTrue(guard(self.m, "receiver@example.org"))
 
 
 if __name__ == "__main__":
