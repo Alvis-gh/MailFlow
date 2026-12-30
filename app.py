@@ -1,0 +1,370 @@
+import hashlib
+import json
+import re
+import secrets
+import time
+
+import msal
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse
+from psycopg import connect
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
+
+from engine import address, match
+from providers import (
+    DOMAIN,
+    HOST,
+    READY,
+    SCOPES,
+    graph,
+    inbox,
+    microsoft,
+    read,
+    reveal,
+    seal,
+    send,
+)
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def db():
+    return connect("dbname=mailhub", row_factory=dict_row, autocommit=True)
+
+
+def err(msg="参数不正确", code=400):
+    raise HTTPException(code, msg)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(req, e):
+    return JSONResponse({"detail": "请检查输入的格式和长度"}, 422)
+
+
+@app.middleware("http")
+async def secure(req, call):
+    if req.method != "GET" and (
+        req.headers.get("origin") != HOST or req.headers.get("x-hub") != "1"
+    ):
+        return JSONResponse({}, 403)
+    return await call(req)
+
+
+def sid(req):
+    return hashlib.sha256(req.cookies.get("__Host-hub", "").encode()).hexdigest()
+
+
+def identity(email):
+    with connect("dbname=pfa") as p:
+        r = p.execute(
+            "select generation from hub_identity where username=%s", (email,)
+        ).fetchone()
+        return email + "|" + r[0] if r else None
+
+
+def user(c, req):
+    s = c.execute(
+        "select owner from sessions where sid=%s and expires>%s",
+        (sid(req), time.time()),
+    ).fetchone()
+    if not s or identity(s["owner"].split("|")[0]) != s["owner"]:
+        err("请重新登录", 401)
+    return s["owner"]
+
+
+def account(c, u, i):
+    a = c.execute("select * from accounts where owner=%s and id=%s", (u, i)).fetchone()
+    if not a:
+        err("找不到邮箱", 404)
+    return a
+
+
+def save(c, u, email, kind, secret):
+    row = c.execute(
+        """insert into accounts(owner,email,kind,secret) values(%s,%s,%s,%s)
+    on conflict(email) do update set secret=excluded.secret, checked=0,status='等待同步'
+    where accounts.owner=excluded.owner returning id""",
+        (u, email, kind, secret),
+    ).fetchone()
+    if not row:
+        err("此邮箱已有绑定，请先解除原绑定", 409)
+
+
+class Auth(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+
+
+@app.post("/api/login")
+@app.post("/api/bind")
+def auth(req: Request, res: Response, d: Auth):
+    login = req.url.path.endswith("/login")
+    e = d.email.strip().lower()
+    kind = {DOMAIN: "corp", "qq.com": "qq", "163.com": "163"}.get(e.split("@")[-1])
+    if (
+        not address(e)
+        or not kind
+        or login != (kind == "corp")
+        or re.search(r"[\r\n\0]", d.password)
+    ):
+        err("请检查邮箱地址和邮箱类型")
+    with db() as c:
+        u = identity(e) if login else user(c, req)
+        if not u:
+            err("登录失败，请检查密码、授权码和 IMAP/SMTP 服务")
+        if login:
+            with c.transaction():
+                c.execute("delete from attempts where ts < %s", (time.time() - 300,))
+                if (
+                    c.execute(
+                        "select count(*) n from attempts where email=%s", (e,)
+                    ).fetchone()["n"]
+                    >= 8
+                ):
+                    err("请五分钟后重试", 429)
+                c.execute("insert into attempts values(%s,%s)", (e, time.time()))
+        a = dict(kind=kind, email=e, secret=seal(d.password))
+        try:
+            with inbox(a):
+                pass
+            if not login:
+                send(a, c)
+        except Exception:
+            err("登录失败，请检查密码、授权码和 IMAP/SMTP 服务", 400)
+        with c.transaction():
+            if login:
+                c.execute("delete from attempts where email=%s", (e,))
+                previous = c.execute(
+                    "select secret from accounts where email=%s and owner=%s", (e, u)
+                ).fetchone()
+                if previous and reveal(previous["secret"]) != d.password:
+                    c.execute("delete from sessions where owner=%s", (u,))
+            save(c, u, e, kind, a["secret"])
+            if login:
+                token = secrets.token_urlsafe(40)
+                c.execute(
+                    "delete from sessions where sid=%s or expires<=%s",
+                    (sid(req), time.time()),
+                )
+                c.execute(
+                    "insert into sessions values(%s,%s,%s,null)",
+                    (
+                        hashlib.sha256(token.encode()).hexdigest(),
+                        u,
+                        time.time() + 43200,
+                    ),
+                )
+                res.set_cookie(
+                    "__Host-hub",
+                    token,
+                    secure=True,
+                    httponly=True,
+                    samesite="lax",
+                    max_age=43200,
+                    path="/",
+                )
+    return True
+
+
+@app.post("/api/logout")
+def logout(req: Request, res: Response):
+    with db() as c:
+        c.execute("delete from sessions where sid=%s", (sid(req),))
+    res.delete_cookie("__Host-hub", secure=True, httponly=True)
+    return True
+
+
+@app.post("/api/microsoft")
+def begin(req: Request):
+    with db() as c:
+        user(c, req)
+        if not READY:
+            err("管理员尚未配置微软应用")
+        flow = microsoft(msal.SerializableTokenCache()).initiate_auth_code_flow(
+            SCOPES, redirect_uri=HOST + "/api/callback", prompt="select_account"
+        )
+        c.execute(
+            "update sessions set flow=%s where sid=%s",
+            (seal(json.dumps(flow)), sid(req)),
+        )
+        return flow["auth_uri"]
+
+
+@app.get("/api/callback")
+def callback(req: Request):
+    with db() as c:
+        u = user(c, req)
+        try:
+            with c.transaction():
+                row = c.execute(
+                    "select flow from sessions where sid=%s for update", (sid(req),)
+                ).fetchone()
+                flow = json.loads(reveal(row["flow"]))
+                if req.query_params.get("state") != flow["state"]:
+                    err()
+                c.execute("update sessions set flow=null where sid=%s", (sid(req),))
+            cache = msal.SerializableTokenCache()
+            result = microsoft(cache).acquire_token_by_auth_code_flow(
+                flow, dict(req.query_params)
+            )
+            e = graph(result["access_token"], "?$select=mail")["mail"].lower()
+            if not address(e) or e.endswith("@" + DOMAIN):
+                err()
+            save(c, u, e, "outlook", seal(cache.serialize()))
+        except Exception:
+            return RedirectResponse("/?auth=error")
+        return RedirectResponse("/?auth=ok")
+
+
+def rules(c, i):
+    return [
+        dict(**r["data"], id=r["id"], changed=r["changed"])
+        for r in c.execute("select * from rules where aid=%s order by id", (i,))
+    ]
+
+
+@app.get("/api/state")
+def state(req: Request):
+    with db() as c:
+        u = user(c, req)
+        boxes = c.execute(
+            "select id,email,kind,status,checked from accounts where owner=%s order by id",
+            (u,),
+        ).fetchall()
+        for a in boxes:
+            a["rules"] = rules(c, a["id"])
+
+        def recent(table, fields, sort):
+            return c.execute(
+                f"select {fields} from {table} t join accounts a on t.aid=a.id where a.owner=%s order by {sort} desc limit 150",
+                (u,),
+            ).fetchall()
+
+        return dict(
+            owner=u.split("|")[0],
+            accounts=boxes,
+            ms=READY,
+            messages=recent("messages", "t.id,aid,sender,subject,received", "received"),
+            events=recent("events", "t.id,aid,sender,name,result,ts", "ts"),
+        )
+
+
+@app.post("/api/{i}/disconnect")
+def disconnect(i: int, req: Request):
+    with db() as c:
+        u = user(c, req)
+        if account(c, u, i)["kind"] == "corp":
+            err("主账号不可解绑")
+        c.execute("delete from accounts where owner=%s and id=%s", (u, i))
+    return True
+
+
+class Rule(BaseModel):
+    id: int = 0
+    name: str = Field(min_length=1, max_length=60)
+    target: str = Field(max_length=254)
+    keyword: str = Field(max_length=100, default="")
+    body: str = Field(min_length=1, max_length=5000)
+    priority: int = Field(ge=1, le=999)
+    enabled: bool = False
+    start: int = 0
+    end: int = 4102444800
+
+
+@app.post("/api/{i}/rule")
+def put(i: int, d: Rule, req: Request):
+    with db() as c:
+        a = account(c, user(c, req), i)
+        t = d.target.strip().lower()
+        if (
+            not address("a" + t if t.startswith("@") else t)
+            or not d.body.strip()
+            or not d.name.strip()
+            or d.start >= d.end
+        ):
+            err("检查地址、回复内容或生效时间")
+        if t == a["email"]:
+            err("不能回复自己")
+        d.target = t
+        d.keyword = d.keyword.strip()
+        data = Jsonb(d.model_dump(exclude={"id"}))
+        if d.id:
+            if not c.execute(
+                "update rules set data=%s,changed=%s where id=%s and aid=%s",
+                (data, time.time(), d.id, i),
+            ).rowcount:
+                err()
+        else:
+            if len(rules(c, i)) >= 50:
+                err("每个邮箱最多 50 条规则")
+            c.execute(
+                "insert into rules(aid,data,changed) values(%s,%s,%s)",
+                (i, data, time.time()),
+            )
+    return True
+
+
+@app.post("/api/{i}/remove/{rid}")
+def remove(i: int, rid: int, req: Request):
+    with db() as c:
+        account(c, user(c, req), i)
+        c.execute("delete from rules where aid=%s and id=%s", (i, rid))
+    return True
+
+
+class Letter(BaseModel):
+    to: str = Field(max_length=254)
+    subject: str = Field(max_length=300)
+    body: str = Field(default="", max_length=30000)
+
+
+@app.post("/api/{i}/preview")
+def preview(i: int, req: Request, d: Letter):
+    with db() as c:
+        account(c, user(c, req), i)
+        if not address(d.to.lower()):
+            err("请输入完整发件地址")
+        return match(rules(c, i), d.to.lower(), d.subject)
+
+
+@app.post("/api/{i}/send")
+def compose(i: int, req: Request, d: Letter):
+    with db() as c:
+        a = account(c, user(c, req), i)
+        if (
+            not address(d.to.lower())
+            or re.search("[\r\n]", d.subject)
+            or not d.body.strip()
+        ):
+            err()
+        try:
+            send(a, c, d.to, d.subject, d.body)
+        except Exception:
+            err("未确认发送结果，请先检查原邮箱，避免重复发送")
+    return True
+
+
+@app.get("/api/{i}/read/{key}")
+def detail(i: int, key: int, req: Request):
+    with db() as c:
+        a = account(c, user(c, req), i)
+        row = c.execute(
+            "select remoteid from messages where aid=%s and id=%s", (i, key)
+        ).fetchone()
+        if not row:
+            err()
+        try:
+            return read(a, c, row["remoteid"])
+        except Exception:
+            err("无法读取，请检查原邮箱或重新授权")
+
+
+@app.post("/api/{i}/sync")
+def refresh(i: int, req: Request):
+    with db() as c:
+        account(c, user(c, req), i)
+        c.execute("update accounts set checked=0,status='等待同步' where id=%s", (i,))
+    return True

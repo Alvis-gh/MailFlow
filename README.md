@@ -1,0 +1,53 @@
+# MailFlow
+
+面向企业员工的多邮箱 Web 与 PWA 应用。Vue 3 和 TypeScript 提供中文界面，FastAPI 处理登录与邮箱操作，PostgreSQL 保存数据，独立 Python 进程在浏览器关闭后继续轮询。
+
+## 使用方法
+
+1. 每名员工用自己的企业邮箱登录。平台通过 IMAP 验证密码，使用邮箱地址及创建时间区分员工。
+2. 进入「我的邮箱」添加 QQ 或网易 163 邮箱。先在原网站开启 IMAP 和 SMTP，输入客户端授权码。Outlook.com、Hotmail 和 Microsoft 365 使用微软授权，须先完成下方应用注册。
+3. 在「自动回复」新建规则。按完整地址或带 @ 的域名匹配，可同时要求主题包含关键词。每条规则单独配置回复正文、优先级和生效时段。时间按浏览器本地时区输入。
+4. 新规则默认停用。确认原邮箱没有重复规则，启用后用「试运行」检查匹配。试运行只模拟地址、主题和当前生效时间，不发送邮件。正式验证请用自己控制的另一邮箱发一封不匹配的对照邮件和一封匹配邮件，再查「回复记录」。
+5. 支持安装的浏览器可在网站菜单中选择安装应用，手机可添加到主屏幕。退出登录仅结束网页会话。第三方账号解绑会删除站内规则和索引，不删除源邮箱邮件。还应在原服务撤销不再使用的授权。
+
+## 自动回复边界
+
+- 数字小的优先，同分按创建顺序。精确域名不包含子域。只处理绑定且规则保存后收到的新邮件，超过 24 小时的来信不补发。
+- 相同邮件标识只预留一次发送。每邮箱 24 小时最多 50 封，对同一发件人最多一次。自动通知、回执、退信和部分列表邮件会被跳过。检测到企业邮箱已有活动 Sieve 脚本时跳过发送。
+- 已提交仅表示服务商接受请求。发送结果不明确时不自动重试。发件人地址可能被伪造，请勿在模板内放入私密资料。
+- 收件箱是最近邮件的只读预览，正文按需读取并按纯文本展示。支持单收件人文本发送，无附件下载、全文归档或 SMTP 已发送文件夹补存。首次 IMAP 同步最近 40 封，后续分批读取。Graph 轮询最近 50 封，高流量时可能漏掉窗口之外的邮件。通常每分钟同步，异常后等待约十分钟，可手动请求同步。
+- 试运行版本。已用临时企业账号验证收发、隔离与重复保护。第三方账号需在各自环境验证后再投入业务。
+
+## 部署
+
+需要 Node.js 22.12+、Python 3.12、PostgreSQL 和已有 PostfixAdmin、Dovecot、ManageSieve 环境。样例服务使用 Linux 用户 mailhub 和 PostgreSQL 本地 peer 认证，需先建立同名角色和数据库，禁止授予超级用户权限。
+
+在 PostfixAdmin 的 pfa 数据库由管理员创建最小只读视图，应用不读取密码哈希。
+
+```sql
+CREATE VIEW hub_identity AS
+SELECT username, extract(epoch FROM created)::text AS generation FROM mailbox WHERE active;
+GRANT SELECT ON hub_identity TO mailhub;
+```
+
+在项目目录构建并初始化独立数据库。
+
+```sh
+npm ci
+npm test
+npm run build
+python3 -m pip install --target /opt/nxl-hub-env/libhub -r requirements.txt
+sudo -u mailhub psql -d mailhub -v ON_ERROR_STOP=1 -f schema.sql
+```
+
+将后端文件与 dist 部署到 /opt/nxl-hub。参考 mailhub.service 建立两个 systemd 单元，后台单元将 ExecStart 改为 /usr/bin/python3 worker.py。将 nginx.conf 中的示例域名替换成实际主机名，先配置有效的 TLS 证书，再测试并加载配置。ManageSieve 仅允许本机通过 4190 访问。企业收信使用 993，提交使用 587 STARTTLS。
+
+在服务器创建仅 root 可读的 /etc/nxl-hub.env。HUB_ORIGIN 为完整 HTTPS 源，不带尾斜线。MAIL_DOMAIN 为企业邮箱域名，MAIL_HOST 为 IMAP 与 SMTP 证书对应的主机名。HUB_KEY 使用 cryptography.fernet.Fernet.generate_key() 在服务器生成一次，单独加密备份。不要提交环境文件、数据库或凭据。
+
+凭据以可解密形式加密保存，应用运行身份可解密。邮件索引、规则和记录不做字段加密，需限制服务器和备份访问。员工离职时禁用企业账号，并撤销相关授权、清理平台数据。
+
+## Outlook 个人版
+
+在 Microsoft Entra 注册 Web 应用，受支持账号选择任意组织目录及个人 Microsoft 账号。回调地址为 HUB_ORIGIN 加 /api/callback。使用 Microsoft Graph 委托权限 User.Read、Mail.Read、Mail.Send。MSAL 默认请求离线访问。每位用户分别同意授权。服务器配置 MS_ID 和 MS_SECRET 后重启两个服务。不要将客户端密钥写入前端。
+
+参考 [Microsoft Graph 权限](https://learn.microsoft.com/graph/permissions-reference) 和 [应用注册说明](https://learn.microsoft.com/entra/identity-platform/quickstart-register-app)。

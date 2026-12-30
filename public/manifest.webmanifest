@@ -1,0 +1,13 @@
+{
+  "name": "MailFlow 邮箱中心",
+  "short_name": "邮箱中心",
+  "id": "/",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f7fc",
+  "theme_color": "#174fdc",
+  "icons": [
+    { "src": "/icon192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

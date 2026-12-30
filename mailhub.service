@@ -1,0 +1,18 @@
+[Unit]
+Description=MailFlow service
+After=postgresql.service network-online.target
+[Service]
+User=mailhub
+WorkingDirectory=/opt/nxl-hub
+EnvironmentFile=/etc/nxl-hub.env
+Environment=PYTHONPATH=/opt/nxl-hub-env/libhub
+ExecStart=/usr/bin/python3 -m uvicorn app:app --host 127.0.0.1 --port 8766 --no-access-log
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+MemoryMax=320M
+[Install]
+WantedBy=multi-user.target

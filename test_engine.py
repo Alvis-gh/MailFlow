@@ -1,0 +1,67 @@
+import unittest
+from email.message import EmailMessage
+
+from engine import guard, match
+
+
+class Rules(unittest.TestCase):
+    def setUp(self):
+        self.r = dict(
+            priority=3,
+            enabled=True,
+            target="@example.org",
+            id=1,
+            start=0,
+            end=100,
+            keyword="报价",
+        )
+        self.m = EmailMessage()
+        self.m["From"] = "client@example.org"
+        self.m["Message-ID"] = "<test@example.org>"
+        self.m["Subject"] = "报价"
+
+    def test_exact_domain(self):
+        for email in ["a@example.org.cn", "a@sub.example.org", "a@notexample.org"]:
+            self.assertIsNone(match([self.r], email, "报价", 50))
+        self.assertEqual(match([self.r], "a@example.org", "请报价", 50), self.r)
+
+    def test_priority(self):
+        exact = dict(self.r, target="client@example.org", id=2, priority=1)
+        self.assertEqual(
+            match([self.r, exact], "client@example.org", "报价", 20), exact
+        )
+        self.assertEqual(
+            match([self.r, exact], "other@example.org", "报价", 20), self.r
+        )
+
+    def test_window(self):
+        for t in [-1, 100, 150]:
+            self.assertIsNone(match([self.r], "a@example.org", "报价", t))
+        self.assertIsNone(
+            match([dict(self.r, enabled=False)], "a@example.org", "报价", 50)
+        )
+        self.assertIsNone(match([self.r], "a@example.org", "其他", 50))
+
+    def test_prevention(self):
+        self.assertFalse(guard(self.m, set()))
+        self.assertTrue(guard(self.m, {"client@example.org"}))
+        for k, v in [
+            ("Auto-Submitted", "auto-replied"),
+            ("X-Autoreply", "yes"),
+            ("Return-Path", "<>"),
+            ("Precedence", "bulk"),
+            ("List-Id", "abc"),
+            ("Reply-To", "other@example.org"),
+            ("Authentication-Results", "mx; dmarc=fail"),
+        ]:
+            self.m[k] = v
+            self.assertTrue(guard(self.m, set()), k)
+            del self.m[k]
+
+    def test_system(self):
+        self.m.replace_header("From", "no-reply@example.org")
+        self.assertTrue(guard(self.m, set()))
+
+
+if __name__ == "__main__":
+    unittest.main()

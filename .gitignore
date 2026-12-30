@@ -1,0 +1,9 @@
+.env*
+*.pem
+*.key
+__pycache__/
+node_modules/
+dist/
+*.log
+*.sql.gz
+.DS_Store

@@ -1,0 +1,23 @@
+{
+  "name": "mailflow",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "python3 -m unittest test_engine",
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "dependencies": {
+    "@vitejs/plugin-vue": "^6.1.2",
+    "lucide-vue-next": "^1.0.0",
+    "typescript": "^7.1.2",
+    "vite": "^7.3.8",
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
+  }
+}
