@@ -28,7 +28,7 @@ const pages = ["收件箱", "自动回复", "回复记录", "我的邮箱"],
   icons = [Inbox, Workflow, History, Settings2];
 const state = ref<any>(),
   page = ref(0),
-  select = ref(0),
+  selections = ref(pages.map(() => 0)),
   modal = ref(""),
   f = ref<any>({}),
   msg = ref(""),
@@ -97,6 +97,41 @@ function reconnect(id) {
   });
 }
 const box = (id: number) => accounts.value.find((a) => a.id === id);
+// Separate keys keep a change in one tab from overwriting other page filters.
+const pageKeys = ["inbox", "rules", "history", "accounts"];
+function selectionKey(index: number) {
+  const owner = accounts.value.find((a) => a.kind === "corp");
+  return owner ? "mailflow.mailbox." + owner.id + "." + pageKeys[index] : "";
+}
+function choose(index: number, id: number) {
+  selections.value[index] = id;
+  const key = selectionKey(index);
+  if (!key) return;
+  try {
+    if (id) localStorage.setItem(key, String(id));
+    else localStorage.removeItem(key);
+  } catch {
+    // The in-memory choices still work if site storage is disabled.
+  }
+}
+const select = computed({
+  get: () => selections.value[page.value],
+  set: (id: number) => choose(page.value, id),
+});
+function restoreSelections(firstLoad: boolean) {
+  for (const index of pageKeys.keys()) {
+    const key = selectionKey(index);
+    if (firstLoad && key && !selections.value[index]) {
+      try {
+        selections.value[index] = Number(localStorage.getItem(key));
+      } catch {
+        selections.value[index] = 0;
+      }
+    }
+    const id = selections.value[index];
+    if (id !== 0 && !box(id)) choose(index, 0);
+  }
+}
 const local = (n: number) =>
   n
     ? new Date(n * 1000).toLocaleString("zh-CN", { hour12: false })
@@ -133,7 +168,7 @@ async function api(path, data?: any) {
     cache: "no-store",
   });
   if (r.status === 401) {
-    select.value = 0;
+    selections.value = pages.map(() => 0);
     state.value = null;
     modal.value = "";
     f.value = {};
@@ -155,9 +190,10 @@ async function load() {
       location.reload();
       return;
     }
+    const firstLoad = !state.value;
     state.value = data;
+    restoreSelections(firstLoad);
     updateCounts();
-    if (select.value && !box(select.value)) select.value = 0;
   }
   ready.value = true;
 }
@@ -178,12 +214,11 @@ const current = computed(() =>
 const initial = ref("inbox");
 function enter(id: number, folder = "inbox") {
   initial.value = folder;
-  select.value = id;
+  choose(0, id);
   change(0);
 }
 function change(n: number) {
   if (n !== 0) initial.value = "inbox";
-  if (n === 3) select.value = 0;
   page.value = n;
   filter.value = "";
 }
