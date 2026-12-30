@@ -1,0 +1,41 @@
+name: Copy verified AppImage to release draft
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Successful desktop workflow run ID
+        required: true
+      tag:
+        description: Existing draft version tag
+        required: true
+      sha256:
+        description: Expected AppImage SHA256
+        required: true
+permissions:
+  actions: read
+  contents: write
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check source, draft and digest before uploading
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run }}
+          TAG: ${{ inputs.tag }}
+          DIGEST: ${{ inputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          commit=$(gh release view "$TAG" --json isDraft,targetCommitish --jq 'select(.isDraft) | .targetCommitish')
+          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+          source=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq 'select(.conclusion=="success" and .head_branch=="main" and .event=="push" and .path==".github/workflows/desktop.yml") | .head_sha')
+          [[ "$source" == "$commit" ]]
+          gh run download "$RUN_ID" -n MailFlow-Linux-x64
+          file="MailFlow_${TAG#v}_amd64.AppImage"
+          [[ -f "$file" && ! -L "$file" ]]
+          echo "$DIGEST  $file" | sha256sum -c -
+          gh release upload "$TAG" "$file"
