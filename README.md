@@ -4,7 +4,7 @@
 
 把企业邮箱、Outlook、QQ 和网易 163 的来信放进同一个收件箱。按账号查看未读、收发附件、管理自动回复。使用服务器模式时，关掉电脑后服务器仍会处理符合规则的新来信。
 
-[下载桌面版 1.1.0](https://github.com/Alvis-gh/MailFlow/releases/tag/v1.1.0) · [使用指南](docs/USAGE.md) · [自建服务](docs/DEPLOYMENT.md) · [路线图](ROADMAP.md) · [参与开发](CONTRIBUTING.md) · [MIT](LICENSE)
+[下载桌面版 1.2.0](https://github.com/Alvis-gh/MailFlow/releases/tag/v1.2.0) · [使用指南](docs/USAGE.md) · [自建服务](docs/DEPLOYMENT.md) · [路线图](ROADMAP.md) · [参与开发](CONTRIBUTING.md) · [MIT](LICENSE)
 
 ## 我该从哪里开始？
 
@@ -18,18 +18,18 @@
 
 **本地自动回复需要电脑保持唤醒、联网且 MailFlow 已运行并解锁。** 切换模式不会迁移规则。已有服务器规则在退出登录后仍会运行。项目不提供公共登录站点。
 
-**新建站点可选独立账号**。管理员用命令行创建 MailFlow 用户，配置多个企业域名。用户登录后可绑定不同域名的已有邮箱。此功能需要 main 分支的服务端及 Web 界面，1.1.0 桌面应用可直接连接。原站点默认继续使用企业认证。
+**新建站点可选独立账号**。管理员用命令行创建 MailFlow 用户。用户登录后可以逐个填写邮箱服务商的公网 IMAP 和 SMTP 主机名，无需预先配置企业域名。管理员也可保留域名预设。自建站点请同时升级服务端和 Web 界面。原站点默认继续使用企业认证。
 
 ## 下载安装包
 
 | 平台 | 入口 |
 | --- | --- |
 | Web / PWA | 打开所在组织的 MailFlow 站点，支持安装的浏览器可添加到桌面 |
-| macOS 11.3+ | [Apple 芯片 DMG](https://github.com/Alvis-gh/MailFlow/releases/download/v1.1.0/MailFlow_1.1.0_aarch64.dmg) · [Intel DMG](https://github.com/Alvis-gh/MailFlow/releases/download/v1.1.0/MailFlow_1.1.0_x64.dmg) |
-| Windows x64 | [个人安装 EXE](https://github.com/Alvis-gh/MailFlow/releases/download/v1.1.0/MailFlow_1.1.0_x64-setup.exe) · [集中部署 MSI](https://github.com/Alvis-gh/MailFlow/releases/download/v1.1.0/MailFlow_1.1.0_x64_en-US.msi) |
-| Linux x64 | [DEB](https://github.com/Alvis-gh/MailFlow/releases/download/v1.1.0/MailFlow_1.1.0_amd64.deb) · [RPM](https://github.com/Alvis-gh/MailFlow/releases/download/v1.1.0/MailFlow-1.1.0-1.x86_64.rpm) · [AppImage](https://github.com/Alvis-gh/MailFlow/releases/download/v1.1.0/MailFlow_1.1.0_amd64.AppImage) |
+| macOS 11.3+ | [Apple 芯片 DMG](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow_1.2.0_aarch64.dmg) |
+| Windows x64 | [个人安装 EXE](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow_1.2.0_x64-setup.exe) · [集中部署 MSI](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow_1.2.0_x64_en-US.msi) |
+| Linux x64 | [DEB](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow_1.2.0_amd64.deb) · [RPM](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow-1.2.0-1.x86_64.rpm) · [AppImage](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow_1.2.0_amd64.AppImage) |
 
-1.0.0 用户请手动安装一次 1.1.0，以后可从菜单栏或托盘选择「检查更新」。[校验文件](https://github.com/Alvis-gh/MailFlow/releases/download/v1.1.0/SHA256SUMS)可用于核对下载完整性。Apple 芯片 Mac 已验证启动，尚未公证。Windows 尚无发布者签名，Intel Mac、Windows 和 Linux 尚待真机验收。
+1.0.0 用户请手动安装一次 1.2.0，以后可从菜单栏或托盘选择「检查更新」。[校验文件](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/SHA256SUMS)可用于核对下载完整性。macOS 安装包尚未公证。Windows 尚无发布者签名。Intel Mac 请使用网页版。Windows 和 Linux 尚待真机验收。
 
 ## 第一次使用
 
