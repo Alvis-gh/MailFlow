@@ -110,4 +110,5 @@ jobs:
         with:
           name: MailFlow-${{ matrix.platform }}
           if-no-files-found: error
+          retention-days: 7
           path: packages/
