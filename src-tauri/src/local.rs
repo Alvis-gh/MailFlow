@@ -61,7 +61,7 @@ pub fn mode_info(window: WebviewWindow) -> Value {
         return Value::Null;
     }
     let app = window.app_handle();
-    json!({"local":active(app),"exists":config(app).is_ok_and(|p|p.join("mail.sqlite").exists()),
+    json!({"version":app.package_info().version.to_string(),"local":active(app),"exists":config(app).is_ok_and(|p|p.join("mail.sqlite").exists()),
            "running":app.get_webview_window("local").is_some()})
 }
 

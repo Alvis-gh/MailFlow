@@ -25,3 +25,14 @@ section small{display:block;margin:3px 0 0;font-weight:400}
 fieldset{border:0;min-width:0;margin:0;padding:0}
 [hidden]{display:none!important}
 #go{margin-top:16px}
+footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid #e4ebf6;padding:10px 0 2px}
+footer small{margin:0}
+#check{width:auto;color:#2054e6;background:none;padding:4px;margin:0;font-size:13px}
+#updateStatus,#progress{font-size:13px;color:#4d6584;overflow-wrap:anywhere}
+dialog{border:none;border-radius:16px;color:inherit;max-width:min(90%,425px);padding:24px}
+dialog::backdrop{background:#14254477}
+dialog h2{margin:0 0 12px}
+#notes{white-space:pre-wrap;overflow-wrap:anywhere;max-height:30vh;overflow:auto}
+dialog section{margin:15px 0 0}
+dialog button{text-align:center}
+#upgrade{background:#2054e6;color:white}

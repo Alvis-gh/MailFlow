@@ -104,6 +104,7 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             app=src-tauri/target/release/bundle/macos/MailFlow.app
             codesign --verify --deep --strict "$app"
+            tar -czf "packages/MailFlow_${{ matrix.platform }}.app.tar.gz" -C "$(dirname "$app")" MailFlow.app
             "$app/Contents/MacOS/mailflow-engine" "$RUNNER_TEMP/mail.sqlite" </dev/null
           fi
           cd packages

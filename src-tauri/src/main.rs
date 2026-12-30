@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod local;
+mod updates;
 use std::{
     fs,
     path::PathBuf,
@@ -292,6 +293,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
             &item("reload", "刷新邮箱")?,
             &notify,
             &launch,
+            &item("update", "检查更新…")?,
             &item("settings", "连接模式与设置")?,
             &item("quit", "退出 MailFlow")?,
         ],
@@ -324,6 +326,12 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
             "web" => {
                 if let Some(site) = saved(app).filter(|_| !local::active(app)) {
                     let _ = open::that_detached(site.as_str());
+                }
+            }
+            "update" => {
+                if let Some(w) = app.get_webview_window("setup") {
+                    show(w.clone());
+                    let _ = w.eval("window.dispatchEvent(new Event('mailflow:update'))");
                 }
             }
             "settings" => {
@@ -368,6 +376,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| restore(app)))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
@@ -376,7 +385,9 @@ fn main() {
             local::mode_info,
             local::start_local,
             local::local_api,
-            local::lock_local
+            local::lock_local,
+            updates::check_version,
+            updates::install_version
         ])
         .setup(|app| {
             let h = app.handle();
@@ -391,7 +402,8 @@ fn main() {
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
             if local::active(h) || !saved(h).is_some_and(|site| mail_window(h, site).is_ok()) {
-                show(setup);
+                setup.show()?;
+                setup.set_focus()?;
             }
             Ok(())
         })

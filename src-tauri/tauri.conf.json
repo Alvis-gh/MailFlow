@@ -1,18 +1,50 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName":"MailFlow",
-  "version":"1.1.0",
-  "identifier":"com.mailflow.desktop",
-  "build":{"frontendDist":"../desktop"},
-  "app":{
-    "windows":[],
-    "security":{"csp":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"}
+  "productName": "MailFlow",
+  "version": "1.1.0",
+  "identifier": "com.mailflow.desktop",
+  "build": {
+    "frontendDist": "../desktop"
   },
-  "bundle":{
-    "externalBin":["binaries/mailflow-engine"],"active":true,
-    "category":"Productivity",
-    "icon":["icons/32x32.png","icons/128x128.png","icons/128x128@2x.png","icons/icon.icns","icons/icon.ico"],
-    "macOS":{"minimumSystemVersion":"11.3"},
-    "windows":{"nsis":{"languages":["SimpChinese","English"],"displayLanguageSelector":true}}
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "externalBin": [
+      "binaries/mailflow-engine"
+    ],
+    "active": true,
+    "category": "Productivity",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.3"
+    },
+    "windows": {
+      "nsis": {
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
+        "displayLanguageSelector": true
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE3MDIzNzJGRTBGQUFFMkQKUldRdHJ2cmdMemNDcHp4WmtxQm0xZzRHMkZjbytlbHY1NHRqTUZKR0NxczFSME9MNFRvd3d2cUIK",
+      "requireSignedVersion": true,
+      "endpoints": [
+        "https://raw.githubusercontent.com/Alvis-gh/MailFlow/main/updates/latest.json"
+      ]
+    }
   }
 }

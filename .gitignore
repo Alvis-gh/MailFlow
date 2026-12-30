@@ -39,3 +39,6 @@ src-tauri/src/local_checks.rs
 *.eml
 *.mbox
 *.bak
+*.key.pub
+*.sig
+*.tar.gz

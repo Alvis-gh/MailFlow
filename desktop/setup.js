@@ -26,6 +26,7 @@ function clearSecrets(){el("password").value=el("again").value="";}
 async function refresh(){
   if(busy)return;
   info=await invoke("mode_info");
+  el("version").textContent="MailFlow "+info.version;
   el("origin").value=await invoke("saved_site");
   select(info.local?"local":el("origin").value?"server":"");
 }
@@ -50,3 +51,35 @@ form.addEventListener("submit",async event=>{
   finally{busy=false;el("go").disabled=false;}
 });
 refresh();
+let checking=false, installing=false, available="";
+async function check(manual=false){
+  if(checking||installing||el("release").open)return;
+  checking=true; el("check").disabled=true;
+  if(manual) el("updateStatus").textContent="正在检查更新…";
+  try{
+    const next=await invoke("check_version");
+    el("updateStatus").textContent="";
+    if(next){
+      available=next.version;
+      el("headline").textContent="发现 MailFlow "+available;
+      el("notes").textContent=next.notes.slice(0,2000);
+      el("progress").textContent="";
+      el("release").showModal();
+    }else if(manual)el("updateStatus").textContent="已是最新版本";
+  }catch(e){if(manual)el("updateStatus").textContent=String(e);}
+  finally{checking=false; el("check").disabled=false;}
+}
+el("later").onclick=()=>el("release").close();
+el("release").oncancel=e=>{if(installing)e.preventDefault();};
+el("upgrade").onclick=async()=>{
+  if(!available||installing)return;
+  installing=el("later").disabled=el("upgrade").disabled=true;
+  el("progress").textContent="正在下载并验证签名，请勿退出…";
+  try{await invoke("install_version",{version:available});}
+  catch(e){el("progress").textContent=String(e);}
+  finally{installing=el("later").disabled=el("upgrade").disabled=false;}
+};
+el("check").onclick=()=>check(true);
+window.addEventListener("mailflow:update",()=>check(true));
+check();
+setInterval(()=>check(),86400000);

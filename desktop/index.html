@@ -33,6 +33,14 @@
       <button id="go" disabled>请选择模式</button>
       <div role="status" aria-live="polite"></div>
     </form>
+    <footer><small id="version"></small><button id="check">检查更新</button></footer>
+    <div id="updateStatus" aria-live="polite"></div>
+    <dialog id="release">
+      <h2 id="headline"></h2><p id="notes"></p>
+      <p>安装后会重启应用。请保存草稿并关闭独立写信窗口。本地模式需重新解锁。</p>
+      <div id="progress" role="status"></div>
+      <section><button id="later">稍后再说</button><button id="upgrade">下载并安装</button></section>
+    </dialog>
   </main>
 </body>
 </html>
