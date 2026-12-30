@@ -118,6 +118,7 @@ def initialize(path, key):
     os.environ.update(
         HUB_KEY=key.decode(),
         HUB_ORIGIN="https://local.invalid",
+        HUB_AUTH="corporate",
         MAIL_DOMAIN="",
         MAIL_HOST="local.invalid",
     )

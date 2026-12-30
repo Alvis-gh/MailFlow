@@ -1,6 +1,7 @@
 import email
 from mailfiles import graph_files, smtp_files, mime_files, outlook_files
 import imaplib
+import json
 import os
 from pathlib import Path
 import re
@@ -31,8 +32,33 @@ def reveal(value):
 
 
 HOST = os.environ["HUB_ORIGIN"]
-DOMAIN = os.environ["MAIL_DOMAIN"]
-MAIL = os.environ["MAIL_HOST"]
+AUTH = os.getenv("HUB_AUTH", "corporate")
+if AUTH not in ("corporate", "accounts"):
+    raise ValueError("Unknown HUB_AUTH")
+INDEPENDENT = AUTH == "accounts"
+DOMAIN = "" if INDEPENDENT else os.environ["MAIL_DOMAIN"]
+MAIL = "" if INDEPENDENT else os.environ["MAIL_HOST"]
+
+
+def company_hosts(path):
+    if not path:
+        return {}
+    config = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(config, dict):
+        raise ValueError("Invalid enterprise domain mapping")
+    hosts = {}
+    for domain, entry in config.items():
+        if (not isinstance(entry, dict) or domain in ("qq.com", "163.com")
+                or entry.get("port") not in (465, 587)
+                or not all(isinstance(v, str) and len(v) <= 253 and
+                           re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,62}\.)+[a-z]{2,63}", v)
+                           for v in (domain, entry.get("imap"), entry.get("smtp")))):
+            raise ValueError("Invalid enterprise domain or mail server")
+        hosts[domain] = (entry["imap"], entry["smtp"], entry["port"])
+    return hosts
+
+
+COMPANIES = company_hosts(os.getenv("HUB_DOMAINS")) if INDEPENDENT else {}
 SCOPES = ["User.Read", "Mail.Read", "Mail.Send"]
 
 
@@ -113,6 +139,8 @@ imaplib.Commands["ID"] = ("AUTH", "NONAUTH")
 
 
 def endpoint(a):
+    if a["kind"] == "company":
+        return COMPANIES[a["email"].rsplit("@", 1)[1]]
     if a["kind"] == "imap":
         return a["imap"], a["smtp"], a["port"]
     return servers[a["kind"]]

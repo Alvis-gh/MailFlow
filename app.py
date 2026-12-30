@@ -1,4 +1,5 @@
 import mailfiles
+import hub_users
 from urllib.parse import quote
 import hashlib
 import json
@@ -17,6 +18,8 @@ from pydantic import BaseModel, Field
 
 from engine import address, match
 from providers import (
+    COMPANIES,
+    INDEPENDENT,
     DOMAIN,
     HOST,
     READY,
@@ -68,6 +71,11 @@ def sid(req):
 
 
 def identity(email):
+    if INDEPENDENT:
+        with db() as c:
+            row = c.execute("select id from hub_users where username=%s and enabled",
+                            (email,)).fetchone()
+            return f"{email}|{row['id']}" if row else None
     with connect("dbname=pfa") as p:
         r = p.execute(
             "select generation from hub_identity where username=%s", (email,)
@@ -98,7 +106,7 @@ def save(c, u, email, kind, secret):
     row = c.execute(
         """insert into accounts(owner,email,kind,secret) values(%s,%s,%s,%s)
     on conflict(email) do update set secret=excluded.secret, checked=0,status='等待同步'
-    where accounts.owner=excluded.owner returning id""",
+    where accounts.owner=excluded.owner and accounts.kind=excluded.kind returning id""",
         (u, email, kind, secret),
     ).fetchone()
     if not row:
@@ -110,12 +118,81 @@ class Auth(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
+def issue_session(c, req, res, u):
+    token = secrets.token_urlsafe(40)
+    c.execute(
+        "delete from sessions where sid=%s or expires<=%s",
+        (sid(req), time.time()),
+    )
+    c.execute(
+        "insert into sessions values(%s,%s,%s,null)",
+        (
+            hashlib.sha256(token.encode()).hexdigest(),
+            u,
+            time.time() + 43200,
+        ),
+    )
+    res.set_cookie(
+        "__Host-hub",
+        token,
+        secure=True,
+        httponly=True,
+        samesite="lax",
+        max_age=43200,
+        path="/",
+    )
+
+
+def record_attempt(c, name):
+    with c.transaction():
+        c.execute("select pg_advisory_xact_lock(1,hashtext(%s))", (name,))
+        now = time.time()
+        c.execute("delete from attempts where ts < %s", (now - 300,))
+        if c.execute("select count(*) n from attempts where email=%s",
+                     (name,)).fetchone()["n"] >= 8:
+            err("请五分钟后重试", 429)
+        c.execute("insert into attempts values(%s,%s)", (name, now))
+
+
+@app.get("/api/auth-mode")
+def auth_mode():
+    return {"accounts": INDEPENDENT}
+
+
+def independent_login(req, res, d):
+    try:
+        name = hub_users.username(d.email)
+    except ValueError:
+        err("账号或密码错误")
+    with db() as c:
+        record_attempt(c, name)
+        row = c.execute("select id,password_hash from hub_users where username=%s and enabled",
+                        (name,)).fetchone()
+        if not hub_users.verify(d.password, row and row["password_hash"]):
+            err("账号或密码错误")
+        with c.transaction():
+            # A concurrent reset or disable must invalidate this login too.
+            if not c.execute("select 1 from hub_users where id=%s and enabled and password_hash=%s for share",
+                             (row["id"], row["password_hash"])).fetchone():
+                err("账号或密码错误")
+            c.execute("delete from attempts where email=%s", (name,))
+            issue_session(c, req, res, f"{name}|{row['id']}")
+    return True
+
+
 @app.post("/api/login")
 @app.post("/api/bind")
 def auth(req: Request, res: Response, d: Auth):
     login = req.url.path.endswith("/login")
+    if login and INDEPENDENT:
+        return independent_login(req, res, d)
     e = d.email.strip().lower()
-    kind = {DOMAIN: "corp", "qq.com": "qq", "163.com": "163"}.get(e.split("@")[-1])
+    domain = e.split("@")[-1]
+    kind = {"qq.com": "qq", "163.com": "163"}.get(domain)
+    if domain in COMPANIES:
+        kind = "company"
+    if not INDEPENDENT and domain == DOMAIN:
+        kind = "corp"
     if (
         not address(e)
         or not kind
@@ -128,16 +205,7 @@ def auth(req: Request, res: Response, d: Auth):
         if not u:
             err("登录失败，请检查密码、授权码和 IMAP/SMTP 服务")
         if login:
-            with c.transaction():
-                c.execute("delete from attempts where ts < %s", (time.time() - 300,))
-                if (
-                    c.execute(
-                        "select count(*) n from attempts where email=%s", (e,)
-                    ).fetchone()["n"]
-                    >= 8
-                ):
-                    err("请五分钟后重试", 429)
-                c.execute("insert into attempts values(%s,%s)", (e, time.time()))
+            record_attempt(c, e)
         a = dict(kind=kind, email=e, secret=seal(d.password))
         try:
             with inbox(a):
@@ -156,28 +224,7 @@ def auth(req: Request, res: Response, d: Auth):
                     c.execute("delete from sessions where owner=%s", (u,))
             save(c, u, e, kind, a["secret"])
             if login:
-                token = secrets.token_urlsafe(40)
-                c.execute(
-                    "delete from sessions where sid=%s or expires<=%s",
-                    (sid(req), time.time()),
-                )
-                c.execute(
-                    "insert into sessions values(%s,%s,%s,null)",
-                    (
-                        hashlib.sha256(token.encode()).hexdigest(),
-                        u,
-                        time.time() + 43200,
-                    ),
-                )
-                res.set_cookie(
-                    "__Host-hub",
-                    token,
-                    secure=True,
-                    httponly=True,
-                    samesite="lax",
-                    max_age=43200,
-                    path="/",
-                )
+                issue_session(c, req, res, u)
     return True
 
 
@@ -277,6 +324,7 @@ def state(req: Request):
 
         return dict(
             owner=u.split("|")[0],
+            domains=sorted(COMPANIES),
             accounts=boxes,
             ms=READY,
             messages=recent("messages", "t.id,aid,sender,subject,received", "received"),

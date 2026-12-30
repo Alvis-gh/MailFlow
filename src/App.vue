@@ -27,6 +27,7 @@ import {
   Search,
 } from "lucide-vue-next";
 const standalone = Boolean((window as any).__MAILFLOW_LOCAL__);
+const independent = ref(false);
 const native = (window as any).__TAURI_INTERNALS__;
 const desktop = Boolean((window as any).__MAILFLOW_DESKTOP__);
 const expanded = ref(false);
@@ -65,6 +66,7 @@ const user = ref(""),
 const names = {
   imap: "自定义邮箱",
   corp: "企业邮箱",
+  company: "企业邮箱",
   qq: "QQ 邮箱",
   "163": "网易 163",
   outlook: "Outlook",
@@ -135,6 +137,7 @@ const box = (id: number) => accounts.value.find((a) => a.id === id);
 const pageKeys = ["inbox", "rules", "history", "accounts"];
 function selectionKey(index: number) {
   if (standalone) return "mailflow.local." + pageKeys[index];
+  if (independent.value && state.value) return "mailflow.user." + state.value.owner + "." + pageKeys[index];
   const owner = accounts.value.find((a) => a.kind === "corp");
   return owner ? "mailflow.mailbox." + owner.id + "." + pageKeys[index] : "";
 }
@@ -241,7 +244,7 @@ async function load() {
     state.value = data;
     if (firstLoad && desktop) document.documentElement.classList.toggle("night", night.value);
     restoreSelections(firstLoad);
-    if (firstLoad && standalone && !data.accounts.length) {
+    if (firstLoad && (standalone || independent.value) && !data.accounts.length) {
       change(3);
       open("添加邮箱");
     } else if (firstLoad && standalone && (window as any).__MAILFLOW_WRITE__) {
@@ -280,12 +283,12 @@ function change(n: number) {
   filter.value = "";
 }
 function open(name, data: any = {}) {
-  if(standalone && !accounts.value.length) name="添加邮箱";
+  if((standalone || independent.value) && !accounts.value.length) name="添加邮箱";
   result.value = "";
   modal.value = name;
   f.value = {
     aid: select.value || accounts.value[0]?.id,
-    provider: "qq", port:465,
+    provider: state.value?.domains?.length ? "company" : "qq", port:465,
     priority: 10,
     enabled: false,
     unlimited: true,
@@ -320,7 +323,10 @@ async function submit() {
       if (u) location.assign(u);
       return;
     }
-    if (!a.email.toLowerCase().endsWith("@" + a.provider + ".com"))
+    if (a.provider === "company") {
+      if (!state.value.domains.includes(a.email.toLowerCase().split("@").pop()))
+        throw Error("此企业域名尚未接入，请联系管理员");
+    } else if (!a.email.toLowerCase().endsWith("@" + a.provider + ".com"))
       throw Error("邮箱地址与所选类型不符");
     await save("bind", a, "已连接邮箱");
     change(3);
@@ -381,6 +387,16 @@ async function logout() {
   await api("logout", {});
   location.replace("/");
 }
+async function initialize() {
+  if (!standalone) {
+    const mode = await api("auth-mode").catch(e => {
+      if (e.status === 404) return {accounts:false};
+      throw e;
+    });
+    independent.value = !!mode?.accounts;
+  }
+  await load();
+}
 onMounted(() => {
   if (desktop) {
     window.addEventListener("mailflow:saved", () => notice("附件已保存到下载文件夹"));
@@ -395,7 +411,7 @@ onMounted(() => {
     history.replaceState(null, "", location.pathname + location.search);
     enter(Number(legacy[1]));
   }
-  act(load);
+  act(initialize);
   setInterval(() => {
     if (busy.value || !state.value) return;
     if (!document.hidden) load().catch(() => {});
@@ -432,34 +448,41 @@ onMounted(() => {
       <h1>本地独立模式</h1><p>正在打开本机邮箱…</p>
       <button v-if="!busy" @click="act(load)">重试</button>
     </div></main>
+  <main v-else-if="!ready && !state" class="login">
+    <div class="auth">
+      <strong class="brand"><img src="/icon192.png" />MailFlow</strong>
+      <p>{{busy ? "正在连接服务器…" : "未能连接服务器，请检查网络与站点配置。"}}</p>
+      <button v-if="!busy" class="primary" @click="act(initialize)">重新连接</button>
+    </div>
+  </main>
   <main v-else-if="!state" class="login">
     <div class="auth">
       <strong class="brand"><img src="/icon192.png" />MailFlow</strong>
       <h1>登录邮箱中心</h1>
-      <p>使用自己的企业邮箱登录，管理多个收件箱。</p>
+      <p>{{ independent ? "使用管理员创建的 MailFlow 账号登录，登录后添加邮箱。" : "使用自己的企业邮箱登录，管理多个收件箱。" }}</p>
       <form @submit.prevent="act(login)">
         <label
-          >企业邮箱<input
-            type="email"
+          >{{ independent ? "MailFlow 用户名" : "企业邮箱" }}<input
+            :type="independent ? 'text' : 'email'"
             autocomplete="username"
             v-model.trim="user"
             required
-            placeholder="请输入完整邮箱地址"
+            :placeholder="independent ? '请输入用户名' : '请输入完整邮箱地址'"
         /></label>
         <label
-          >邮箱密码<input
+          >{{ independent ? "MailFlow 密码" : "邮箱密码" }}<input
             type="password"
             autocomplete="current-password"
             v-model="pwd"
             required
-            placeholder="请输入企业邮箱密码"
+            :placeholder="independent ? '请输入账号密码' : '请输入企业邮箱密码'"
         /></label>
         <label class="inline"
           ><input
             type="checkbox"
             v-model="consent"
             required
-          />我同意服务器加密保存登录凭据，在退出后继续同步邮件并执行我启用的规则。</label
+          />我同意服务器加密保存邮箱凭据，在退出后继续同步邮件并执行我启用的规则。</label
         >
         <button class="primary big" :disabled="busy">
           {{ busy ? "正在连接…" : "登录" }} <ArrowRight />
@@ -686,7 +709,7 @@ onMounted(() => {
             "点击邮件后自动同步已读状态。",
             "每个邮箱每天最多自动回复 50 封。请先停用其他平台上的重复规则。",
             "保留最近 30 天，最多显示 150 条。已提交表示发信服务已接受请求。",
-            "正常情况下约每分钟同步一次。更换密码后请重新登录，授权码变更时重新添加对应邮箱。",
+            independent || standalone ? "邮箱密码或授权码变更时，请重新添加同一邮箱。Outlook 请点重新授权。" : "正常情况下约每分钟同步一次。更换密码后请重新登录，授权码变更时重新添加对应邮箱。",
           ][page]
         }}
       </p>
@@ -714,6 +737,7 @@ onMounted(() => {
               "
             >
               <option v-if="standalone" value="imap">企业邮箱 / 自定义 IMAP</option>
+              <option v-if="state.domains?.length" value="company">企业邮箱</option>
               <option value="qq">QQ 邮箱</option>
               <option value="163">网易 163</option>
               <option value="outlook">Outlook 个人版 / Microsoft 365</option>
@@ -726,7 +750,7 @@ onMounted(() => {
                 type="email"
                 required /></label
             ><label
-              >{{f.provider === 'imap' ? '邮箱密码或授权码' : '客户端授权码'}}<input
+              >{{['imap','company'].includes(f.provider) ? '邮箱密码或授权码' : '客户端授权码'}}<input
                 v-model="f.password"
                 type="password"
                 required
@@ -738,6 +762,7 @@ onMounted(() => {
               <label>发送加密方式<select v-model.number="f.port"><option :value="465">TLS · 465</option><option :value="587">STARTTLS · 587</option></select></label>
               <p>仅填写邮箱服务商提供的可信域名，收发均使用完整邮箱地址登录。</p>
             </template>
+            <p v-else-if="f.provider === 'company'">支持 {{ state.domains.join("、") }}。请填写完整邮箱地址及邮箱服务商提供的密码或授权码。服务器会加密保存邮箱凭据，验证收发连接。</p>
             <p v-else-if="standalone">请先在邮箱设置中开启 IMAP 和 SMTP，输入客户端授权码。凭据仅加密保存在本机。</p>
             <p v-else>
               在原邮箱设置中启用

@@ -9,3 +9,10 @@ create index if not exists event_window on events(aid,ts);
 create index if not exists recent on messages(aid,received);
 create table if not exists attempts(email text,ts float8);
 alter table rules add column if not exists file_blob text;
+create table if not exists hub_users(
+ id uuid primary key default gen_random_uuid(),
+ username text unique not null,
+ password_hash text not null,
+ enabled boolean not null default true
+);
+create index if not exists login_attempts on attempts(email,ts);

@@ -462,7 +462,7 @@ onUnmounted(() => {
             <ChevronRight
               :class="{ down: a.id === account?.id && expanded }"
             /><em :class="a.kind">{{
-              { imap: "邮", corp: "企", outlook: "O", qq: "Q", "163": "163" }[a.kind]
+              { imap: "邮", corp: "企", company: "企", outlook: "O", qq: "Q", "163": "163" }[a.kind]
             }}</em
             ><span>{{ a.email }}</span
             ><b class="badge" title="收件箱未读">{{

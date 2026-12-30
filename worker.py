@@ -9,7 +9,7 @@ import httpx
 
 from app import db, identity, rules, rule_files
 from engine import guard, match
-from providers import DOMAIN, headers, reveal, send
+from providers import COMPANIES, INDEPENDENT, DOMAIN, headers, reveal, send
 
 
 def sieve(a):
@@ -42,6 +42,7 @@ def process(c, a, rid, ts, m):
     i = a["id"]
     now = time.time()
     sender = parseaddr(str(m.get("From", "")))[1].lower()[:254]
+    sender_domain = sender.rsplit("@", 1)[-1]
     subject = " ".join(str(m.get("Subject", "")).split())[:400]
     with c.transaction():
         if not c.execute(
@@ -68,7 +69,7 @@ def process(c, a, rid, ts, m):
             m,
             a["email"],
             outlook=a["kind"] == "outlook",
-            corporate_domain=DOMAIN,
+            corporate_domain=sender_domain if sender_domain in COMPANIES else DOMAIN,
         )
         if not reason and a["kind"] == "corp" and sieve(a):
             reason = "原网页邮箱规则已启用"
@@ -146,16 +147,26 @@ def sync(i):
         )
 
 
+def due_accounts():
+    with db() as c:
+        active = (
+            " and exists (select 1 from hub_users h where h.enabled "
+            "and accounts.owner=h.username || '|' || h.id::text)"
+            if INDEPENDENT else ""
+        )
+        return [
+            r["id"]
+            for r in c.execute(
+                "select id from accounts where checked+case when status='正常' then 60 else 600 end < %s"
+                + active + " order by checked",
+                (time.time(),),
+            )
+        ]
+
+
 if __name__ == "__main__":
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         while True:
-            with db() as c:
-                ids = [
-                    r["id"]
-                    for r in c.execute(
-                        "select id from accounts where checked+case when status='正常' then 60 else 600 end < %s order by checked",
-                        (time.time(),),
-                    )
-                ]
+            ids = due_accounts()
             list(pool.map(sync, ids))
             time.sleep(4)
