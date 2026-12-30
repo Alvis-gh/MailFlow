@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>连接 MailFlow</title>
+  <link rel="stylesheet" href="setup.css">
+  <script defer src="setup.js"></script>
+</head>
+<body>
+  <main>
+    <header><img src="icon.png" alt="" width="38" height="38">MailFlow</header>
+    <h1>连接邮箱中心</h1>
+    <p>输入你平时使用的 MailFlow 网站地址。连接后，用自己的企业邮箱登录。</p>
+    <form>
+      <label for="origin">服务器地址</label>
+      <input id="origin" required autofocus type="text" placeholder="https://hub.example.com" autocomplete="off" spellcheck="false">
+      <small>仅连接你信任的 HTTPS 站点。地址会保存在此设备上。</small>
+      <button>连接服务器 <span aria-hidden="true">→</span></button>
+      <div role="status"></div>
+    </form>
+  </main>
+</body>
+</html>

@@ -5,7 +5,9 @@
   "scripts": {
     "test": "python3 -m unittest test_engine",
     "build": "vite build",
-    "dev": "vite"
+    "dev": "vite",
+    "desktop": "tauri dev",
+    "desktop:build": "tauri build"
   },
   "keywords": [],
   "author": "",
@@ -18,6 +20,7 @@
     "vue": "^3.5.48"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "prettier": "^3.10.3"
   }
 }

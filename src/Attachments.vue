@@ -11,9 +11,12 @@ const size = (n) =>
     : n < 1048576
       ? Math.ceil(n / 1024) + " KB"
       : (n / 1048576).toFixed(2) + " MB";
+const dragging = ref(false);
 async function pick(e) {
-  const added = Array.from<File>(e.target.files);
-  e.target.value = "";
+  dragging.value = false;
+  if (props.disabled || picking.value) return;
+  const added = Array.from<File>(e.dataTransfer?.files ?? e.target.files);
+  if (!e.dataTransfer) e.target.value = "";
   error.value = "";
   if (!added.length) return;
   if (
@@ -55,8 +58,11 @@ async function pick(e) {
 <template>
   <section class="files" v-if="mode !== 'receive' || files.length">
     <template v-if="mode !== 'receive'">
-      <label class="pick"
-        ><Paperclip />{{ picking ? "读取中…" : "添加附件"
+      <label class="pick" :class="{dragging}"
+        @dragover.prevent="dragging = true"
+        @dragleave="dragging = false"
+        @drop.prevent="pick"
+        ><Paperclip />{{ picking ? "读取中…" : "添加附件或拖到这里"
         }}<input
           type="file"
           multiple
@@ -150,4 +156,8 @@ async function pick(e) {
 .files p {
   color: #a43724;
 }
+</style>
+
+<style scoped>
+.pick.dragging {outline: 2px dashed #2454df; background: #e2edff;}
 </style>

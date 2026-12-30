@@ -7,3 +7,5 @@ dist/
 *.log
 *.sql.gz
 .DS_Store
+src-tauri/target/
+src-tauri/gen/

@@ -22,6 +22,7 @@ import {
   Cloud,
   Search,
 } from "lucide-vue-next";
+const desktop = Boolean((window as any).__MAILFLOW_DESKTOP__);
 const authFeedback = ref("");
 const confirm = window.confirm.bind(window);
 const pages = ["收件箱", "自动回复", "回复记录", "我的邮箱"],
@@ -70,6 +71,10 @@ async function updateCounts(force = false, only = 0) {
       pending.delete(id);
       if (recount.delete(id)) updateCounts(true, id);
     }
+  }
+  if (desktop && !pending.size && accounts.value.every(a => counts.value[a.id] != null)) {
+    const total = accounts.value.reduce((n,a) => n + counts.value[a.id]!, 0);
+    document.title = `MailFlow · ${total} 封未读`;
   }
 }
 const marking = new Map<string, Promise<void>>();
@@ -326,7 +331,9 @@ onMounted(() => {
   }
   act(load);
   setInterval(() => {
-    if (!busy.value && state.value && !document.hidden) load().catch(() => {});
+    if (busy.value || !state.value) return;
+    if (!document.hidden) load().catch(() => {});
+    else if (desktop) updateCounts();
   }, 12000);
   const params = new URLSearchParams(location.search);
   const status = params.get("auth");
