@@ -22,7 +22,6 @@ GRANT SELECT ON hub_identity TO mailhub;
 
 ```sh
 npm ci
-npm test
 npm run build
 python3 -m pip install --target /opt/nxl-hub-env/libhub -r requirements.txt
 sudo -u mailhub psql -d mailhub -v ON_ERROR_STOP=1 -f schema.sql

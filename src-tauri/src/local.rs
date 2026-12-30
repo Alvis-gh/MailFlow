@@ -153,8 +153,9 @@ pub async fn lock_local(window: WebviewWindow) -> Result<(), String> {
     }
     let app = window.app_handle().clone();
     check_write(&app)?;
+    stop(&app)?;
     if let Some(w) = app.get_webview_window("setup") {
         show(w);
     }
-    stop(&app)
+    Ok(())
 }

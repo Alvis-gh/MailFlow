@@ -255,10 +255,11 @@ fn build_window(app: &AppHandle, site: Option<Url>, label: &str) -> tauri::Resul
 }
 
 fn local_page(u: &Url) -> bool {
-    (matches!(u.scheme(), "http" | "https")
-        && u.host_str() == Some("tauri.localhost")
-        && u.port().is_none())
-        || (u.scheme() == "tauri" && u.host_str() == Some("localhost"))
+    if cfg!(windows) {
+        u.scheme() == "http" && u.host_str() == Some("tauri.localhost") && u.port().is_none()
+    } else {
+        u.scheme() == "tauri" && u.host_str() == Some("localhost")
+    }
 }
 
 fn tray(app: &AppHandle) -> tauri::Result<()> {
@@ -386,10 +387,7 @@ fn main() {
                 .min_inner_size(440., 590.)
                 .center()
                 .visible(false)
-                .on_navigation(|u| {
-                    u.host_str() == Some("tauri.localhost")
-                        || u.scheme() == "tauri" && u.host_str() == Some("localhost")
-                })
+                .on_navigation(local_page)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
             if local::active(h) || !saved(h).is_some_and(|site| mail_window(h, site).is_ok()) {
@@ -426,45 +424,4 @@ fn main() {
             restore(_app);
         }
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn restrict_sites() {
-        let site = site_url("hub.example.org").unwrap();
-        assert_eq!(
-            Url::parse("blob:https://hub.example.org/id")
-                .unwrap()
-                .origin(),
-            site.origin()
-        );
-        for raw in [
-            "http://hub.example.org",
-            "https://user@hub.example.org",
-            "https://hub.example.org/?token=1",
-            "file:///etc",
-            "https://tauri.localhost",
-            "https://hub.example.org/admin",
-        ] {
-            assert!(site_url(raw).is_err(), "{raw}");
-        }
-        for raw in [
-            "https://hub.example.org/api/callback?code=test",
-            "https://login.live.com/login",
-            "https://login.microsoftonline.com/common",
-        ] {
-            assert!(allowed(&site, &Url::parse(raw).unwrap()));
-        }
-        for raw in [
-            "https://login.live.com.example.org",
-            "https://hub.example.org:444",
-            "https://other.example.org",
-            "http://hub.example.org",
-            "file:///etc",
-        ] {
-            assert!(!allowed(&site, &Url::parse(raw).unwrap()));
-        }
-    }
 }

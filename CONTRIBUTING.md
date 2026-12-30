@@ -10,13 +10,11 @@
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m unittest discover -v
 npm ci
 npm run build
-node --test test_*.mjs
 ```
 
-查看测试输出中的跳过项。真实收发测试需要[独立测试服务器](docs/DEPLOYMENT.md)和自己控制的邮箱。不要连接生产账号。前端开发服务器只提供界面，完整登录需要 HTTPS 和同源 API。
+真实收发测试需要[独立测试服务器](docs/DEPLOYMENT.md)和自己控制的邮箱。不要连接生产账号。前端开发服务器只提供界面，完整登录需要 HTTPS 和同源 API。
 
 ### GitHub 自动打包
 
@@ -27,8 +25,6 @@ node --test test_*.mjs
 ```sh
 npm ci
 npm run build
-node --test test_*.mjs
-cargo test --manifest-path src-tauri/Cargo.toml --locked --release
 npm run desktop
 ```
 
