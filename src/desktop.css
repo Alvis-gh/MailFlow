@@ -1,0 +1,120 @@
+/* Desktop theme follows the local preference without changing browser sessions. */
+html.night {
+  color-scheme: dark;
+  --canvas: #111923;
+  --surface: #1b2634;
+  --raised: #243244;
+  --edge: #354359;
+  --text: #e6edf7;
+  --muted: #aebed3;
+  --link: #8cbbff;
+}
+.night body,
+.night .shell,
+.night .desk .reader,
+.night .desk .folders,
+.night .reader .bar,
+.night .folders .tools,
+.night .desk .paper {
+  background: var(--canvas);
+  color: var(--text);
+}
+.night
+  .shell
+  :is(
+    aside,
+    .dialog,
+    .list,
+    select,
+    input,
+    textarea,
+    .sheet,
+    .letters,
+    .letters .bar,
+    .find,
+    .sync,
+    .pager,
+    .info,
+    pre
+  ),
+.night .desk,
+.night
+  .shell
+  button:not(.primary, .active, .toggle, .line, .on, .sel, .chosen) {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--edge);
+}
+.night .desk {
+  --border: 1px solid var(--edge);
+  --blue: var(--link);
+}
+.night
+  .shell
+  :is(
+    p,
+    small,
+    .hint,
+    .meta,
+    .note,
+    .headline span,
+    .summary div,
+    .tree small,
+    .tree small button,
+    .sync,
+    .pager,
+    .sheet small
+  ) {
+  color: var(--muted);
+}
+.night
+  .shell
+  :is(
+    .meta b,
+    .sheet pre,
+    .headline h2,
+    .listTitle,
+    .line:not(.sel),
+    .address span
+  ) {
+  color: var(--text);
+  background: transparent;
+}
+.night
+  .shell
+  :is(.side, .bottom, .row, .meta, .tree, .bar, .sheet, .branch, .find) {
+  border-color: var(--edge);
+}
+.night
+  .shell
+  :is(.badge, .tree .badge, .bodyLink bdi, .files div, .pick, .toggle, .banner),
+.night .shell .dock,
+.night .shell .dock button:not(.active) {
+  background: var(--raised);
+  color: var(--muted);
+}
+.night .shell .toggle.active {
+  background: #16483e;
+  color: #8ef1d3;
+}
+.night .shell :is(.bodyLink, .tree .badge, .banner svg, .empty svg, .pick) {
+  color: var(--link);
+}
+.night
+  .shell
+  :is(.dock button.active, .tree .chosen, .tree .sel, aside button.on),
+.night .shell button:not(.primary, .sel):hover {
+  color: #deecff;
+  background: #254773;
+}
+.night .shell .line.sel {
+  background: #205bb0;
+  color: white;
+}
+.night .shell .line.sel .summary div {
+  color: #d3e6ff;
+}
+.night .shell .warn {
+  background: #493321;
+  color: #ffd496;
+}

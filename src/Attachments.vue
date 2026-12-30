@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { previewType } from "./preview.mjs";
 import { Paperclip, X, Download } from "lucide-vue-next";
 const props = defineProps(["files", "mode", "disabled"]);
-const emit = defineEmits(["change", "download"]);
+const emit = defineEmits(["change", "download", "preview"]);
 const error = ref("");
 const picking = ref(false);
 const size = (n) =>
@@ -79,6 +80,10 @@ async function pick(e) {
     <div v-for="(file, i) in files" :key="i">
       <Paperclip /><span>{{ file.name }}</span
       ><small>{{ size(file.size) }}</small>
+      <button
+        v-if="mode === 'receive' && previewType(file.name, file.size)"
+        type="button" :disabled="disabled" @click="emit('preview', file)"
+      >预览</button>
       <button
         v-if="mode === 'receive'"
         type="button"

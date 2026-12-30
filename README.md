@@ -1,6 +1,34 @@
 # MailFlow
 
-面向企业员工的多邮箱 Web 与 PWA 应用。Vue 3 和 TypeScript 提供中文界面，FastAPI 处理登录与邮箱操作，PostgreSQL 保存数据，独立 Python 进程在浏览器关闭后继续轮询。
+面向企业员工的多邮箱应用，支持 Web、PWA 和 macOS、Windows、Linux 桌面端。Vue 3 和 TypeScript 提供中文界面，FastAPI 处理登录与邮箱操作，PostgreSQL 保存数据，独立 Python 进程在浏览器关闭后继续轮询。
+
+## 桌面版
+
+首次打开 MailFlow，输入企业提供的 HTTPS 邮箱中心地址，例如 `https://hub.example.com`。确认站点归属后使用本人的企业邮箱登录。桌面客户端与浏览器使用独立会话。已绑定的邮箱、规则和回复记录都从同一台服务器读取。桌面客户端关闭或离线时，已启用的服务器规则继续执行。
+
+- macOS 通用 DMG 同时包含 Apple 芯片和 Intel 版本。将应用拖入「应用程序」。测试版本使用临时签名，尚未经过 Apple 公证。
+- Windows x64 可选 EXE 或 MSI，选择一种即可。测试包没有发布者签名。
+- Linux x64 可选 DEB、RPM 或 AppImage。AppImage 需有执行权限。系统需具备相应 WebKitGTK 和桌面运行环境，托盘显示取决于桌面支持。
+- 托盘菜单提供「新窗口写邮件」「刷新邮箱」「服务器设置」和「退出 MailFlow」。关闭主窗口后可从托盘重新打开，也可再次启动应用。未保存的内容请在刷新或更换服务器前另行保留。
+- 登录系统时启动和未读提醒默认关闭，可从托盘设置。未读提醒按总未读数增加触发，只显示数量，不显示邮件内容。后台休眠或系统通知权限可能影响提示。
+- 桌面端可在左侧切换深色模式。写信与规则编辑支持将附件拖到添加区域。预览支持不超过 512 KiB 的常见文本文件和不超过 8 MiB 的 PNG、JPEG、WebP。其他文件请下载后使用对应软件打开。
+- 客户端在线加载 Vue 界面。网页更新后刷新即可使用，原生程序升级需重新安装。当前没有离线邮件库。更换站点前请先退出旧账号。若微软要求使用外部浏览器，可以在 Web 版完成账号绑定，再刷新客户端。
+
+### GitHub 自动打包
+
+推送 `desktop/`、`src-tauri/` 或工作流文件到 main 时触发 [MailFlow desktop](.github/workflows/desktop.yml)。也可以在 Actions 中选择 MailFlow desktop → Run workflow。每个平台单独生成 Artifacts，包含安装包和 SHA256SUMS。此流程只上传构建产物，不创建公开 Release，不部署服务器端。Web 界面和后端代码变更仍按下方方式部署。
+
+本地安装 Node.js 22.12+、Rust stable 和 Tauri 2 的系统依赖，再运行以下命令。首次开发需准备单独部署的 MailFlow 站点。
+
+```sh
+npm ci
+npm run build
+node --test test_*.mjs
+cargo test --manifest-path src-tauri/Cargo.toml --locked --release
+npm run desktop
+```
+
+在对应系统运行 `npm run desktop:build`。构建 macOS 通用包前运行 `rustup target add aarch64-apple-darwin x86_64-apple-darwin`，然后执行 `npm run desktop:build -- --target universal-apple-darwin --bundles dmg`。服务地址只在运行时写入本机配置，仓库和安装包无需包含服务器密钥、邮箱授权码和用户数据。
 
 ## 使用方法
 
@@ -18,7 +46,7 @@
 - 同一用户绑定的不同邮箱可按完整发件地址或域名触发回复。发件地址与收信账号相同则跳过。防循环、Brevo 验证和限频仍生效。仅处理收件箱新信，不重放历史邮件。
 
 - 已提交仅表示服务商接受请求。发送结果不明确时不自动重试。发件人地址可能被伪造，请勿在模板内放入私密资料。
-- 收件箱是最近邮件的只读预览，正文按需读取并按纯文本展示。支持单收件人文本发送，无附件下载、全文归档或 SMTP 已发送文件夹补存。首次 IMAP 同步最近 40 封，后续分批读取。Graph 轮询最近 50 封，高流量时可能漏掉窗口之外的邮件。通常每分钟同步，异常后等待约十分钟，可手动请求同步。
+- 邮件正文按需读取并按纯文本展示。支持单收件人发送、附件下载及自动标记已读，不做全文归档或 SMTP 已发送文件夹补存。首次 IMAP 同步最近 40 封，后续分批读取。Graph 轮询最近 50 封，高流量时可能漏掉窗口之外的邮件。通常每分钟同步，异常后等待约十分钟，可手动请求同步。
 - 试运行版本。已用临时企业账号验证收发、隔离与重复保护。第三方账号需在各自环境验证后再投入业务。
 
 ## 部署

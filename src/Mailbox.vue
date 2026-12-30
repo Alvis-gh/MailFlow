@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import Attachments from "./Attachments.vue";
+import { previewType, rasterType } from "./preview.mjs";
 import { messageParts } from "./links.mjs";
 import { mergePages } from "./merge.mjs";
 import { nextTick, ref, computed, onMounted, onUnmounted, watch } from "vue";
@@ -126,7 +127,16 @@ async function syncSeen(m) {
 const attachments = ref([]);
 const fileWarning = ref("");
 const downloading = ref(false);
-async function download(file) {
+const viewer = ref<HTMLDialogElement>();
+const canvas = ref<HTMLCanvasElement>();
+const viewedName = ref("");
+const viewedText = ref<string | null>(null);
+function clearViewer() {
+  viewedName.value = "";
+  viewedText.value = null;
+  if (canvas.value) canvas.value.width = 0;
+}
+async function download(file, viewing = false) {
   const id = preview;
   downloading.value = true;
   try {
@@ -136,6 +146,29 @@ async function download(file) {
       attachment: file.id,
     });
     if (id !== preview) return;
+    if (viewing) {
+      const kind = previewType(file.name, blob.size);
+      if (kind === "text") {
+        const text = await blob.text();
+        if (id !== preview) return;
+        viewedText.value = text;
+      } else if (kind === "image") {
+        const type = rasterType(new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
+        const image = await createImageBitmap(blob.slice(0, blob.size, type));
+        try {
+          if (id !== preview || !canvas.value) return;
+          const scale = Math.min(1, 1920 / Math.max(image.width, image.height));
+          const el = canvas.value;
+          el.width = Math.max(1, Math.round(image.width * scale));
+          el.height = Math.max(1, Math.round(image.height * scale));
+          el.getContext("2d")!.drawImage(image, 0, 0, el.width, el.height);
+          viewedText.value = null;
+        } finally { image.close(); }
+      } else throw Error();
+      viewedName.value = file.name;
+      viewer.value?.showModal();
+      return;
+    }
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -144,12 +177,14 @@ async function download(file) {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch {
     if (id === preview)
-      fileWarning.value = "附件下载失败，请重试或到原邮箱下载";
+      fileWarning.value = viewing ? "无法预览，请下载后查看" : "附件下载失败，请重试或到原邮箱下载";
   } finally {
     downloading.value = false;
   }
 }
 function clear() {
+  viewer.value?.close();
+  clearViewer();
   attachments.value = [];
   fileWarning.value = "";
   seenError.value = "";
@@ -626,7 +661,13 @@ onUnmounted(() => {
             :files="attachments"
             :disabled="downloading"
             @download="download"
+            @preview="download($event, true)"
           />
+          <dialog ref="viewer" class="viewer" @close="clearViewer" aria-label="附件预览">
+            <header><strong>{{ viewedName }}</strong><button type="button" @click="viewer?.close()">关闭</button></header>
+            <pre v-if="viewedText !== null">{{ viewedText }}</pre>
+            <canvas v-show="viewedText === null" ref="canvas"></canvas>
+          </dialog>
           <div v-if="fileWarning" class="warn">{{ fileWarning }}</div>
           <p v-if="reading">正在读取正文…</p>
           <p v-else-if="problem">
@@ -642,6 +683,12 @@ onUnmounted(() => {
   </div>
 </template>
 <style scoped>
+.viewer { width: min(90vw, 900px); max-height: 85vh; padding: 0 20px 20px; border: none; border-radius: 14px; }
+.viewer::backdrop { background: #091d3a80; }
+.viewer header { position: sticky; top: 0; background: Canvas; padding: 12px 0; overflow-wrap: anywhere; }
+.viewer canvas { display: block; max-width: 100%; margin: auto; }
+.viewer button { flex: none; }
+
 .desk {
   --border: 1px solid #d9e0e4;
   --blue: #2156e6;
@@ -927,6 +974,7 @@ onUnmounted(() => {
 }
 </style>
 <style scoped>
+
 .desk {
   --border: 1px solid #e0e3e8;
   --blue: #2478ed;

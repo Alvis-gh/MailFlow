@@ -3,6 +3,8 @@ import Attachments from "./Attachments.vue";
 import Mailbox from "./Mailbox.vue";
 import { ref, computed, onMounted } from "vue";
 import {
+  Moon,
+  Sun,
   Inbox,
   Workflow,
   History,
@@ -23,6 +25,15 @@ import {
   Search,
 } from "lucide-vue-next";
 const desktop = Boolean((window as any).__MAILFLOW_DESKTOP__);
+const night = ref(false);
+function theme(dark: boolean) {
+  night.value = dark;
+  document.documentElement.classList.toggle("night", dark);
+  try { localStorage.setItem("mailflow.desktop.theme", dark ? "dark" : "light"); } catch {}
+}
+if (desktop) {
+  try { night.value = localStorage.getItem("mailflow.desktop.theme") === "dark"; } catch {}
+}
 const authFeedback = ref("");
 const confirm = window.confirm.bind(window);
 const pages = ["收件箱", "自动回复", "回复记录", "我的邮箱"],
@@ -179,6 +190,7 @@ async function api(path, data?: any) {
     selections.value = pages.map(() => 0);
     state.value = null;
     if (desktop) document.title = "MailFlow · 0 封未读";
+    document.documentElement.classList.remove("night");
     modal.value = "";
     f.value = {};
     if (path !== "state") throw Error("请重新登录");
@@ -201,6 +213,7 @@ async function load() {
     }
     const firstLoad = !state.value;
     state.value = data;
+    if (firstLoad && desktop) document.documentElement.classList.toggle("night", night.value);
     restoreSelections(firstLoad);
     if (firstLoad && desktop && location.hash === "#compose") {
       history.replaceState(null, "", "/");
@@ -434,6 +447,10 @@ onMounted(() => {
         @click="change(j)"
       >
         <component :is="icons[j]" /><span>{{ p }}</span>
+      </button>
+      <button v-if="desktop" :title="night ? '浅色模式' : '深色模式'"
+        aria-label="深色模式" :aria-pressed="night" @click="theme(!night)">
+        <Sun v-if="night" /><Moon v-else /><span>外观</span>
       </button>
       <button v-if="install" title="安装到桌面" @click="install.prompt()">
         <Download />
