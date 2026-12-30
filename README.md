@@ -4,7 +4,7 @@
 
 把企业邮箱、Outlook、QQ 和网易 163 的来信放进同一个收件箱。按账号查看未读、收发附件、管理自动回复。使用服务器模式时，关掉电脑后服务器仍会处理符合规则的新来信。
 
-[下载桌面版 1.2.0](https://github.com/Alvis-gh/MailFlow/releases/tag/v1.2.0) · [使用指南](docs/USAGE.md) · [自建服务](docs/DEPLOYMENT.md) · [路线图](ROADMAP.md) · [参与开发](CONTRIBUTING.md) · [MIT](LICENSE)
+[下载桌面版 1.2.1](https://github.com/Alvis-gh/MailFlow/releases/tag/v1.2.1) · [使用指南](docs/USAGE.md) · [自建服务](docs/DEPLOYMENT.md) · [路线图](ROADMAP.md) · [参与开发](CONTRIBUTING.md) · [MIT](LICENSE)
 
 ## 我该从哪里开始？
 
@@ -25,11 +25,11 @@
 | 平台 | 入口 |
 | --- | --- |
 | Web / PWA | 打开所在组织的 MailFlow 站点，支持安装的浏览器可添加到桌面 |
-| macOS 11.3+ | [Apple 芯片 DMG](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow_1.2.0_aarch64.dmg) |
-| Windows x64 | [个人安装 EXE](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow_1.2.0_x64-setup.exe) · [集中部署 MSI](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow_1.2.0_x64_en-US.msi) |
-| Linux x64 | [DEB](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow_1.2.0_amd64.deb) · [RPM](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow-1.2.0-1.x86_64.rpm) · [AppImage](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/MailFlow_1.2.0_amd64.AppImage) |
+| macOS 11.3+ | [Apple 芯片 DMG](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.1/MailFlow_1.2.1_aarch64.dmg) |
+| Windows x64 | [个人安装 EXE](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.1/MailFlow_1.2.1_x64-setup.exe) · [集中部署 MSI](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.1/MailFlow_1.2.1_x64_en-US.msi) |
+| Linux x64 | [DEB](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.1/MailFlow_1.2.1_amd64.deb) · [RPM](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.1/MailFlow-1.2.1-1.x86_64.rpm) · [AppImage](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.1/MailFlow_1.2.1_amd64.AppImage) |
 
-1.0.0 用户请手动安装一次 1.2.0，以后可从菜单栏或托盘选择「检查更新」。[校验文件](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.0/SHA256SUMS)可用于核对下载完整性。macOS 安装包尚未公证。Windows 尚无发布者签名。Intel Mac 请使用网页版。Windows 和 Linux 尚待真机验收。
+1.0.0 用户请手动安装一次 1.2.1，以后可从菜单栏或托盘选择「检查更新」。[校验文件](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.1/SHA256SUMS)可用于核对下载完整性。macOS 安装包尚未公证。Windows 尚无发布者签名。Intel Mac 请使用网页版。Windows 和 Linux 尚待真机验收。
 
 ## 第一次使用
 
