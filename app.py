@@ -188,7 +188,6 @@ def begin(req: Request, reconnect: int = 0):
             a = account(c, u, reconnect)
             if a["kind"] != "outlook":
                 err()
-            options = {"prompt": "consent", "login_hint": a["email"]}
         if not READY:
             err("管理员尚未配置微软应用")
         flow = microsoft(msal.SerializableTokenCache()).initiate_auth_code_flow(
@@ -222,7 +221,13 @@ def callback(req: Request):
                 flow, dict(req.query_params)
             )
             if "access_token" not in result:
-                return RedirectResponse("/?auth=denied")
+                # Only return allowlisted reasons and numeric provider codes.
+                reason = result.get("error")
+                if reason not in ("access_denied", "invalid_grant", "invalid_scope", "invalid_client"):
+                    reason = "denied"
+                code = re.search(r"ADSTS([0-9]{4,10})", result.get("error_description", ""))
+                suffix = "&code=" + code[1] if code else ""
+                return RedirectResponse("/?auth=" + reason + suffix)
             if "mail.readwrite" not in result.get("scope","").lower():
                 return RedirectResponse("/?auth=missing")
             e = graph(result["access_token"], "?$select=mail")["mail"].lower()

@@ -22,6 +22,7 @@ import {
   Cloud,
   Search,
 } from "lucide-vue-next";
+const authFeedback = ref("");
 const confirm = window.confirm.bind(window);
 const pages = ["收件箱", "自动回复", "回复记录", "我的邮箱"],
   icons = [Inbox, Workflow, History, Settings2];
@@ -290,21 +291,31 @@ onMounted(() => {
   setInterval(() => {
     if (!busy.value && state.value && !document.hidden) load().catch(() => {});
   }, 12000);
-  if (location.search) {
-    notice(
-      location.search === "?auth=ok"
-        ? "已连接 Outlook"
-        : location.search === "?auth=mismatch"
-          ? "所选账号不匹配，请用原邮箱重新授权"
-          : location.search === "?auth=missing"
-            ? "微软未授予邮件读写权限，请重新授权"
-            : "授权未完成，请重新连接",
-    );
+  const params = new URLSearchParams(location.search);
+  const status = params.get("auth");
+  if (status) {
+    const messages = new Map([
+      ["ok", "Outlook 已连接，微软已授予邮件读写权限。"],
+      ["mismatch", "账号不匹配，请在微软账号列表选择要重新授权的邮箱。"],
+      ["missing", "微软没有授予邮件读写权限，原有连接已保留。"],
+      ["invalid_grant", "微软未接受登录凭据或授权码，请重新登录目标账号。"],
+      ["access_denied", "微软未批准本次授权，请核对账号和权限。"],
+      ["invalid_scope", "微软未接受所请求的权限，请联系管理员。"],
+      ["invalid_client", "微软未接受应用凭据，请联系管理员。"],
+    ]);
+    const code = params.get("code") || "";
+    authFeedback.value =
+      (messages.get(status) || "Outlook 授权未完成，请检查邮箱连接。") +
+      (/^[0-9]{4,10}$/.test(code) ? " AADSTS" + code : "");
     history.replaceState(null, "", "/");
   }
 });
 </script>
 <template>
+  <div class="toast" role="status" v-if="authFeedback && !msg">
+    {{ authFeedback }}
+    <button @click="authFeedback = ''" aria-label="关闭授权提示"><X /></button>
+  </div>
   <div class="toast" role="status" v-if="msg">{{ msg }}</div>
   <main v-if="!state" class="login">
     <div class="auth">
