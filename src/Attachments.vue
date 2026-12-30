@@ -156,8 +156,8 @@ async function pick(e) {
 .files p {
   color: #a43724;
 }
-</style>
-
-<style scoped>
-.pick.dragging {outline: 2px dashed #2454df; background: #e2edff;}
+.pick.dragging {
+  outline: 2px dashed #2454df;
+  background: #e2edff;
+}
 </style>

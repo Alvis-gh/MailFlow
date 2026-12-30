@@ -24,7 +24,12 @@ fn site_url(value: &str) -> Result<Url, &'static str> {
     let err = "请输入完整的 HTTPS 网站地址，不含路径、账号或参数";
     let url = Url::parse(&raw).map_err(|_| err)?;
     if url.scheme() != "https"
-        || url.domain().is_none()
+        || !url.domain().is_some_and(|host| {
+            host.contains('.')
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+        })
         || url.host_str() == Some("tauri.localhost")
         || !url.username().is_empty()
         || url.password().is_some()
@@ -104,6 +109,13 @@ async fn connect(window: WebviewWindow, site: String) -> Result<(), String> {
             let _ = window.hide();
             return Ok(());
         }
+        if app
+            .webview_windows()
+            .keys()
+            .any(|k| k.starts_with("write-"))
+        {
+            return Err("请先关闭独立写信窗口".into());
+        }
         mail.destroy().map_err(|_| "请退出后重试")?;
     }
     fs::write(dir.join("site"), url.as_str()).map_err(|_| "无法保存服务器地址")?;
@@ -116,19 +128,66 @@ static NOTIFY: AtomicBool = AtomicBool::new(false);
 static TRAY: AtomicBool = AtomicBool::new(false);
 
 fn mail_window(app: &AppHandle, site: Url) -> tauri::Result<()> {
+    build_window(app, site, "mail")
+}
+
+fn build_window(app: &AppHandle, site: Url, label: &str) -> tauri::Result<()> {
+    let compose = label.starts_with("write-");
+    let mut page = site.clone();
+    if compose {
+        page.set_fragment(Some("compose"));
+    }
+    let origin = site.origin();
     let previous = AtomicI64::new(-1);
     let init = format!(
         "if(location.origin==='{}') window.__MAILFLOW_DESKTOP__=true;",
         site.origin().ascii_serialization()
     );
-    WebviewWindowBuilder::new(app, "mail", WebviewUrl::External(site.clone()))
+    WebviewWindowBuilder::new(app, label, WebviewUrl::External(page))
         .title("MailFlow")
-        .inner_size(1280., 820.)
+        .inner_size(if compose { 860. } else { 1280. }, 820.)
         .min_inner_size(800., 560.)
         .center()
         .disable_drag_drop_handler()
         .initialization_script(init)
         .on_navigation(move |url| allowed(&site, url))
+        .on_download(move |view, event| {
+            use tauri::webview::DownloadEvent;
+            match event {
+                DownloadEvent::Requested { url, destination } => {
+                    if url.scheme() != "blob" || url.origin() != origin {
+                        return false;
+                    }
+                    let Ok(folder) = view.app_handle().path().download_dir() else {
+                        return false;
+                    };
+                    let Some(name) = destination.file_name().and_then(|s| s.to_str()) else {
+                        return false;
+                    };
+                    if name.starts_with('.')
+                        || name.contains([':', '/', '\\'])
+                        || name.chars().any(char::is_control)
+                    {
+                        return false;
+                    }
+                    let file = folder.join(name);
+                    if file.symlink_metadata().is_ok() {
+                        return false;
+                    }
+                    *destination = file;
+                    true
+                }
+                DownloadEvent::Finished { success, .. } => {
+                    let _ = view.eval(if success {
+                        "window.dispatchEvent(new Event('mailflow:saved'))"
+                    } else {
+                        "window.dispatchEvent(new Event('mailflow:failed'))"
+                    });
+                    true
+                }
+                _ => false,
+            }
+        })
         .on_new_window(|url, _| {
             if matches!(url.scheme(), "http" | "https")
                 && url.host().is_some()
@@ -140,6 +199,9 @@ fn mail_window(app: &AppHandle, site: Url) -> tauri::Result<()> {
             NewWindowResponse::Deny
         })
         .on_document_title_changed(move |w, title| {
+            if compose {
+                return;
+            }
             let Some(count) = title
                 .strip_prefix("MailFlow · ")
                 .and_then(|n| n.strip_suffix(" 封未读"))
@@ -199,6 +261,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         app,
         &[
             &item("show", "打开 MailFlow")?,
+            &item("write", "新窗口写邮件")?,
             &item("web", "在浏览器打开")?,
             &item("reload", "刷新邮箱")?,
             &notify,
@@ -214,6 +277,18 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "show" => restore(app),
+            "write" => {
+                static NEXT: AtomicI64 = AtomicI64::new(0);
+                if let Some(site) = saved(app) {
+                    let label = format!("write-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+                    let h = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = build_window(&h, site, &label);
+                    });
+                } else {
+                    restore(app);
+                }
+            }
             "web" => {
                 if let Some(site) = saved(app) {
                     let _ = open::that_detached(site.as_str());
@@ -283,6 +358,9 @@ fn main() {
         })
         .on_window_event(|w, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if w.label().starts_with("write-") {
+                    return;
+                }
                 if w.get_webview_window("mail").is_none() || !TRAY.load(Ordering::Relaxed) {
                     w.app_handle().exit(0);
                 } else {
@@ -307,6 +385,12 @@ mod tests {
     #[test]
     fn restrict_sites() {
         let site = site_url("hub.example.org").unwrap();
+        assert_eq!(
+            Url::parse("blob:https://hub.example.org/id")
+                .unwrap()
+                .origin(),
+            site.origin()
+        );
         for raw in [
             "http://hub.example.org",
             "https://user@hub.example.org",

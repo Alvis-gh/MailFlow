@@ -72,8 +72,11 @@ async function updateCounts(force = false, only = 0) {
       if (recount.delete(id)) updateCounts(true, id);
     }
   }
-  if (desktop && !pending.size && accounts.value.every(a => counts.value[a.id] != null)) {
-    const total = accounts.value.reduce((n,a) => n + counts.value[a.id]!, 0);
+  if (
+    desktop && state.value && !pending.size &&
+    accounts.value.every((a) => counts.value[a.id] != null)
+  ) {
+    const total = accounts.value.reduce((n, a) => n + counts.value[a.id]!, 0);
     document.title = `MailFlow · ${total} 封未读`;
   }
 }
@@ -175,6 +178,7 @@ async function api(path, data?: any) {
   if (r.status === 401) {
     selections.value = pages.map(() => 0);
     state.value = null;
+    if (desktop) document.title = "MailFlow · 0 封未读";
     modal.value = "";
     f.value = {};
     if (path !== "state") throw Error("请重新登录");
@@ -198,6 +202,10 @@ async function load() {
     const firstLoad = !state.value;
     state.value = data;
     restoreSelections(firstLoad);
+    if (firstLoad && desktop && location.hash === "#compose") {
+      history.replaceState(null, "", "/");
+      open("写邮件");
+    }
     updateCounts();
   }
   ready.value = true;
@@ -320,6 +328,10 @@ async function logout() {
   location.replace("/");
 }
 onMounted(() => {
+  if (desktop) {
+    window.addEventListener("mailflow:saved", () => notice("附件已保存到下载文件夹"));
+    window.addEventListener("mailflow:failed", () => notice("下载失败，请检查下载目录或改用网页版"));
+  }
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     install.value = e;
