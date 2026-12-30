@@ -51,10 +51,10 @@ sudo -u mailhub psql -d mailhub -v ON_ERROR_STOP=1 -f schema.sql
 
 ## Outlook 个人版
 
-在 Microsoft Entra 注册 Web 应用，受支持账号选择任意组织目录及个人 Microsoft 账号。回调地址为 HUB_ORIGIN 加 /api/callback。使用 Microsoft Graph 委托权限 User.Read、Mail.Read、Mail.Send。MSAL 默认请求离线访问。每位用户分别同意授权。服务器配置 MS_ID。使用证书时，向 Entra 上传公钥，设置 MS_THUMBPRINT 为证书指纹（去掉冒号），在两个 systemd 服务的 [Service] 下加入 `LoadCredential=ms-client.key:/etc/mailflow/client.key`，路径指向仅 root 可读的 PEM 私钥。执行 daemon-reload 后重启两个服务。证书到期前需轮换。未配置指纹时可改用 MS_SECRET。不要将客户端密钥写入前端。
+在 Microsoft Entra 注册 Web 应用，受支持账号选择任意组织目录及个人 Microsoft 账号。回调地址为 HUB_ORIGIN 加 /api/callback。使用 Microsoft Graph 委托权限 User.Read、Mail.Read、Mail.ReadWrite、Mail.Send。MSAL 默认请求离线访问。每位用户分别同意授权。服务器配置 MS_ID。使用证书时，向 Entra 上传公钥，设置 MS_THUMBPRINT 为证书指纹（去掉冒号），在两个 systemd 服务的 [Service] 下加入 `LoadCredential=ms-client.key:/etc/mailflow/client.key`，路径指向仅 root 可读的 PEM 私钥。执行 daemon-reload 后重启两个服务。证书到期前需轮换。未配置指纹时可改用 MS_SECRET。不要将客户端密钥写入前端。
 
 参考 [Microsoft Graph 权限](https://learn.microsoft.com/graph/permissions-reference) 和 [应用注册说明](https://learn.microsoft.com/entra/identity-platform/quickstart-register-app)。
 
 ## 同页邮箱视图
 
-「所有收件箱」按时间合并多个账号，滚动到列表底部会自动加载较早邮件。每次按需从对应账号读取 30 封。账号旁显示服务商报告的收件箱未读总数，读取失败时显示横线。合并草稿箱和已发送邮件各显示每个账号最近 30 封。点邮箱地址可展开文件夹并单独翻页，每页最多 30 封。搜索、未读筛选和排序只作用于当前列表。点邮件可在右侧预览，保留原邮箱的已读状态。回复和转发使用该邮件所属账号，以纯文本发送，不附带原附件。手机上点「文件夹」切换账号，阅读时点「返回」回到列表。
+「所有收件箱」按时间合并多个账号，滚动到列表底部会自动加载较早邮件。每次按需从对应账号读取 30 封。账号旁显示服务商报告的收件箱未读总数，读取失败时显示横线。合并草稿箱和已发送邮件各显示每个账号最近 30 封。点邮箱地址可展开文件夹并单独翻页，每页最多 30 封。搜索、未读筛选和排序只作用于当前列表。点击未读邮件并成功加载正文后同步已读，自动预览和后台收信保留原状态。已绑定的 Outlook 账号需在「我的邮箱」逐个重新授权 Mail.ReadWrite，无需解绑。回复和转发使用该邮件所属账号，以纯文本发送，不附带原附件。手机上点「文件夹」切换账号，阅读时点「返回」回到列表。

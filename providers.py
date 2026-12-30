@@ -56,9 +56,9 @@ def microsoft(cache):
     )
 
 
-def graph(token, path, **kw):
+def graph(token, path, method=None, **kw):
     res = httpx.request(
-        "POST" if "json" in kw else "GET",
+        method or ("POST" if "json" in kw else "GET"),
         "https://graph.microsoft.com/v1.0/me" + path,
         headers={
             "Authorization": "Bearer " + token,
@@ -71,11 +71,22 @@ def graph(token, path, **kw):
     return res.json() if res.content else {}
 
 
-def access(a, c):
+WRITE_SCOPES = SCOPES + ["Mail.ReadWrite"]
+
+
+class ConsentRequired(Exception):
+    pass
+
+
+def access(a, c, *, write=False):
     cache = msal.SerializableTokenCache()
     cache.deserialize(reveal(a["secret"]))
     app = microsoft(cache)
-    result = app.acquire_token_silent(SCOPES, account=app.get_accounts()[0])
+    result = app.acquire_token_silent(
+        WRITE_SCOPES if write else SCOPES, account=app.get_accounts()[0]
+    )
+    if write and (not result or not result.get("access_token")):
+        raise ConsentRequired()
     if cache.has_state_changed:
         c.execute(
             "update accounts set secret=%s where id=%s and secret=%s",
@@ -94,7 +105,7 @@ imaplib.Commands["ID"] = ("AUTH", "NONAUTH")
 
 
 @contextmanager
-def inbox(a):
+def inbox(a, *, readonly=True):
     with imaplib.IMAP4_SSL(
         servers[a["kind"]][0], 993, ssl_context=tls, timeout=12
     ) as conn:
@@ -104,7 +115,7 @@ def inbox(a):
             conn._simple_command(
                 "ID", '("name" "MailFlow" "version" "1.0" "vendor" "MailFlow")'
             )
-        if conn.select("INBOX", readonly=True)[0] != "OK":
+        if conn.select("INBOX", readonly=readonly)[0] != "OK":
             raise ValueError()
         yield conn
 
@@ -252,7 +263,7 @@ FOLDERS = {
 }
 
 
-def select_folder(im, folder):
+def select_folder(im, folder, *, readonly=True):
     import base64
 
     if folder == "inbox":
@@ -282,7 +293,7 @@ def select_folder(im, folder):
             or raw.lower().decode("ascii", "ignore") in names
             or raw.decode("ascii", "ignore") in encoded
         ):
-            ok, count = im.select(b'"' + raw + b'"', readonly=True)
+            ok, count = im.select(b'"' + raw + b'"', readonly=readonly)
             if ok != "OK":
                 raise ValueError()
             return int(count[0])
@@ -375,3 +386,32 @@ def inbox_unread(a, c):
         if ok != "OK":
             raise ValueError()
         return len(data[0].split())
+
+
+def mark_seen(a, c, folder, key):
+    if a["kind"] == "outlook":
+        try:
+            graph(access(a, c, write=True), "/messages/" + quote(key, safe=""),
+                  method="PATCH", json={"isRead": True}, params={"$select": "id,isRead"})
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in (401, 403):
+                raise ConsentRequired() from exc
+            raise
+        return
+    validity, uid = key.split(":")
+    with inbox(a, readonly=False) as im:
+        select_folder(im, folder, readonly=False)
+        if validity != im.response("UIDVALIDITY")[1][0].decode():
+            raise ValueError()
+        # Add just Seen, retaining flags set by other clients. A missing UID
+        # can still return OK, so check the flags for this UID afterwards.
+        if im.uid("STORE", uid, "+FLAGS.SILENT", r"(\Seen)")[0] != "OK":
+            raise ValueError()
+        ok, rows = im.uid("FETCH", uid, "(UID FLAGS)")
+        if ok != "OK" or not any(
+            isinstance(row, bytes)
+            and re.search(rb"\bUID " + uid.encode() + rb"\b", row)
+            and b"\\Seen" in imaplib.ParseFlags(row)
+            for row in rows
+        ):
+            raise ValueError()

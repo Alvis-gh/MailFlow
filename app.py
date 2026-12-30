@@ -18,7 +18,7 @@ from providers import (
     DOMAIN,
     HOST,
     READY,
-    SCOPES,
+    WRITE_SCOPES,
     graph,
     inbox,
     microsoft,
@@ -178,14 +178,22 @@ def logout(req: Request, res: Response):
 
 
 @app.post("/api/microsoft")
-def begin(req: Request):
+def begin(req: Request, reconnect: int = 0):
     with db() as c:
-        user(c, req)
+        u = user(c, req)
+        options = {"prompt": "select_account"}
+        if reconnect:
+            a = account(c, u, reconnect)
+            if a["kind"] != "outlook":
+                err()
+            options = {"prompt": "consent", "login_hint": a["email"]}
         if not READY:
             err("管理员尚未配置微软应用")
         flow = microsoft(msal.SerializableTokenCache()).initiate_auth_code_flow(
-            SCOPES, redirect_uri=HOST + "/api/callback", prompt="select_account"
+            WRITE_SCOPES, redirect_uri=HOST + "/api/callback", **options
         )
+        if reconnect:
+            flow["reconnect"] = reconnect
         c.execute(
             "update sessions set flow=%s where sid=%s",
             (seal(json.dumps(flow)), sid(req)),
@@ -206,6 +214,7 @@ def callback(req: Request):
                 if req.query_params.get("state") != flow["state"]:
                     err()
                 c.execute("update sessions set flow=null where sid=%s", (sid(req),))
+            reconnect = flow.pop("reconnect", 0)
             cache = msal.SerializableTokenCache()
             result = microsoft(cache).acquire_token_by_auth_code_flow(
                 flow, dict(req.query_params)
@@ -213,6 +222,8 @@ def callback(req: Request):
             e = graph(result["access_token"], "?$select=mail")["mail"].lower()
             if not address(e) or e.endswith("@" + DOMAIN):
                 err()
+            if reconnect and account(c, u, reconnect)["email"].lower() != e:
+                return RedirectResponse("/?auth=mismatch")
             save(c, u, e, "outlook", seal(cache.serialize()))
         except Exception:
             return RedirectResponse("/?auth=error")
@@ -409,3 +420,23 @@ def unread_count(i: int, req: Request):
             return inbox_unread(a, c)
         except Exception:
             err("暂时无法读取未读数")
+
+
+@app.post("/api/{i}/seen")
+def seen(i: int, d: FolderRequest, req: Request):
+    from providers import ConsentRequired, FOLDERS, mark_seen
+
+    if d.folder not in FOLDERS:
+        err()
+    with db() as c:
+        a = account(c, user(c, req), i)
+        pattern = r"[a-zA-Z0-9_+=/-]+" if a["kind"] == "outlook" else r"[0-9]+:[1-9][0-9]*"
+        if not re.fullmatch(pattern, d.key):
+            err()
+        try:
+            mark_seen(a, c, d.folder, d.key)
+        except ConsentRequired:
+            err("请重新授权 Outlook 以同步已读状态", 409)
+        except Exception:
+            err("未能同步已读状态，请重试", 502)
+    return True

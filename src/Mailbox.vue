@@ -28,8 +28,15 @@ import {
   Check,
   ArrowDownWideNarrow,
 } from "lucide-vue-next";
-const props = defineProps(["account", "accounts", "api", "initial", "counts"]);
-const emit = defineEmits(["switch", "write", "add", "refresh"]);
+const props = defineProps([
+  "account",
+  "accounts",
+  "api",
+  "initial",
+  "counts",
+  "markRead",
+]);
+const emit = defineEmits(["switch", "write", "add", "refresh", "reconnect"]);
 const folders = [
   ["inbox", "收件箱", Inbox],
   ["drafts", "草稿箱", FilePenLine],
@@ -89,7 +96,35 @@ const stamp = (ts, full = false) => {
 let sequence = 0,
   preview = 0,
   timer;
+const seenError = ref("");
+const needAuth = ref(false);
+const marking = ref(false);
+const confirmed = new Set<string>();
+async function syncSeen(m) {
+  const path = folder.value;
+  const id = preview;
+  seenError.value = "";
+  needAuth.value = false;
+  marking.value = true;
+  try {
+    await props.markRead(m, path);
+    if (path !== folder.value) return;
+    confirmed.add(m.uid);
+    m.unread = false;
+    const current = items.value.find((x) => x.uid === m.uid);
+    if (current) current.unread = false;
+  } catch (e) {
+    if (id === preview) {
+      seenError.value = e.message || "同步已读失败";
+      needAuth.value = e.status === 409;
+    }
+  } finally {
+    if (id === preview) marking.value = false;
+  }
+}
 function clear() {
+  seenError.value = "";
+  marking.value = needAuth.value = false;
   preview++;
   picked.value = null;
   body.value = "";
@@ -130,6 +165,7 @@ async function show(m, focus = true) {
     if (id === preview) {
       body.value = text;
       m.snippet = text.slice(0, 120);
+      if (focus && m.unread) syncSeen(m);
     }
   } catch (e) {
     if (id === preview) problem.value = e.message;
@@ -167,6 +203,7 @@ async function fetchList(quiet = false, append = false) {
   appending.value = append;
   loading.value = !quiet && !append;
   error.value = "";
+  const previouslySeen = new Set(confirmed);
   const failed = [];
   const path = folder.value;
   const boxes = props.account ? [props.account] : props.accounts;
@@ -183,6 +220,9 @@ async function fetchList(quiet = false, append = false) {
         if (id !== sequence) return;
         const rows = new Map<string, any>();
         for (const m of data.items) {
+          const uid = a.id + ":" + m.id;
+          if (previouslySeen.has(uid)) confirmed.delete(uid);
+          else if (confirmed.has(uid)) m.unread = false;
           rows.set(m.id, {
             ...m,
             aid: a.id,
@@ -233,6 +273,7 @@ function refresh() {
   fetchList(true);
 }
 function go(f, n = 0) {
+  confirmed.clear();
   streams.clear();
   nextBoxes.value = [];
   failures.value = "";
@@ -539,6 +580,14 @@ onUnmounted(() => {
             发件人　{{ picked.sender }}<br />收件人　{{ picked.to || "未提供"
             }}<br />邮箱　{{ picked.mailbox }} / {{ title }}
           </div>
+          <div class="warn" v-if="seenError">
+            {{ seenError }}
+            <button v-if="needAuth" @click="emit('reconnect', picked.aid)">
+              重新授权 Outlook
+            </button>
+            <button v-else @click="syncSeen(picked)">重试</button>
+          </div>
+          <small v-if="marking" role="status">正在同步已读状态…</small>
           <p v-if="reading">正在读取正文…</p>
           <p v-else-if="problem">
             {{ problem }}<button @click="show(picked)">重试</button>

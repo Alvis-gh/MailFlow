@@ -48,8 +48,11 @@ const accounts = computed(() => state.value?.accounts || []);
 const counts = ref<Record<number, number | null>>({});
 const checked = new Map<number, number>();
 const pending = new Set<number>();
-async function updateCounts(force = false) {
+const recount = new Set<number>();
+async function updateCounts(force = false, only = 0) {
   for (const { id } of accounts.value) {
+    if (only && only !== id) continue;
+    if (only && pending.has(id)) recount.add(id);
     if (
       pending.has(id) ||
       (!force && Date.now() - (checked.get(id) || 0) < 60000)
@@ -63,8 +66,33 @@ async function updateCounts(force = false) {
     } finally {
       checked.set(id, Date.now());
       pending.delete(id);
+      if (recount.delete(id)) updateCounts(true, id);
     }
   }
+}
+const marking = new Map<string, Promise<void>>();
+function markRead(m, folder) {
+  const key = folder + ":" + m.uid;
+  if (!marking.has(key)) {
+    marking.set(
+      key,
+      api(m.aid + "/seen", { folder, key: m.id })
+        .then(() => {
+          if (folder === "inbox") {
+            if (counts.value[m.aid] > 0) counts.value[m.aid]--;
+            updateCounts(true, m.aid);
+          }
+        })
+        .finally(() => marking.delete(key)),
+    );
+  }
+  return marking.get(key);
+}
+function reconnect(id) {
+  act(async () => {
+    const url = await api("microsoft?reconnect=" + id, {});
+    if (url) location.assign(url);
+  });
 }
 const box = (id: number) => accounts.value.find((a) => a.id === id);
 const local = (n: number) =>
@@ -111,7 +139,10 @@ async function api(path, data?: any) {
     return;
   }
   const v = await r.json().catch(() => ({}));
-  if (!r.ok) throw Error(v.detail || "请求失败，请稍后再试");
+  if (!r.ok)
+    throw Object.assign(Error(v.detail || "请求失败，请稍后再试"), {
+      status: r.status,
+    });
   return v;
 }
 async function load() {
@@ -259,7 +290,9 @@ onMounted(() => {
     notice(
       location.search === "?auth=ok"
         ? "已连接 Outlook"
-        : "授权未完成，请重新连接",
+        : location.search === "?auth=mismatch"
+          ? "所选账号不匹配，请用原邮箱重新授权"
+          : "授权未完成，请重新连接",
     );
     history.replaceState(null, "", "/");
   }
@@ -365,6 +398,8 @@ onMounted(() => {
       :key="select"
       :initial="initial"
       :counts="counts"
+      :mark-read="markRead"
+      @reconnect="reconnect"
       @refresh="updateCounts(true)"
       :account="current"
       :accounts="accounts"
@@ -476,6 +511,13 @@ onMounted(() => {
                 {{ names[r.kind] }} · {{ r.status }} · {{ local(r.checked) }}
               </p>
             </div>
+            <button
+              v-if="r.kind === 'outlook'"
+              :disabled="busy"
+              @click="reconnect(r.id)"
+            >
+              重新授权
+            </button>
             <button @click="act(() => save(r.id + '/sync', {}, '等待同步'))">
               <RefreshCw />同步
             </button>
@@ -495,7 +537,7 @@ onMounted(() => {
       <p class="hint">
         {{
           [
-            "最多显示最近 150 封，打开邮件不会标记已读。",
+            "点击邮件后自动同步已读状态。",
             "每个邮箱每天最多自动回复 50 封。请先停用其他平台上的重复规则。",
             "保留最近 30 天，最多显示 150 条。已提交表示发信服务已接受请求。",
             "正常情况下约每分钟同步一次。更换密码后请重新登录，授权码变更时重新添加对应邮箱。",
@@ -546,7 +588,7 @@ onMounted(() => {
           <p v-else>
             {{
               state.ms
-                ? "将前往微软登录，授权读取和发送邮件。支持 Outlook.com、Hotmail 个人邮箱。"
+                ? "将前往微软登录，授权读取、标记已读和发送邮件。支持 Outlook.com、Hotmail 个人邮箱。"
                 : "微软应用尚未配置。配置完成后，可使用个人 Outlook.com 或 Hotmail 登录。"
             }}
           </p></template
