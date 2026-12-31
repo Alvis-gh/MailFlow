@@ -46,7 +46,7 @@ class LocalRequest:
 def db(req=None):
     if isinstance(req, LocalRequest):
         return req.store()
-    return connect("dbname=mailhub", row_factory=dict_row, autocommit=True)
+    return connect("dbname=mailhub", row_factory=dict_row, autocommit=True, connect_timeout=10)
 
 
 def err(msg="参数不正确", code=400):
@@ -77,7 +77,7 @@ def identity(email):
             row = c.execute("select id from hub_users where username=%s and enabled",
                             (email,)).fetchone()
             return f"{email}|{row['id']}" if row else None
-    with connect("dbname=pfa") as p:
+    with connect("dbname=pfa", connect_timeout=10) as p:
         r = p.execute(
             "select generation from hub_identity where username=%s", (email,)
         ).fetchone()
@@ -352,6 +352,10 @@ def state(req: Request, res: Response = None):
                 (u,),
             ).fetchall()
 
+        events = recent("events", "t.id,aid,sender,name,result,ts", "ts")
+        for event in events:
+            if (event["sender"] or "").startswith("local:"):
+                event["sender"] = "本机已隐藏地址"
         return dict(
             owner=u.split("|")[0],
             customImapEnabled=INDEPENDENT,
@@ -359,8 +363,59 @@ def state(req: Request, res: Response = None):
             accounts=boxes,
             ms=READY,
             messages=recent("messages", "t.id,aid,sender,subject,received", "received"),
-            events=recent("events", "t.id,aid,sender,name,result,ts", "ts"),
+            events=events,
         )
+
+
+def fingerprint(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+class ReplyClaim(BaseModel):
+    mid: str = Field(pattern=r"^[a-f0-9]{64}$")
+    sender: str = Field(pattern=r"^[a-f0-9]{64}$")
+    mailbox: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@app.get("/api/reply-boxes")
+def reply_boxes(req: Request, res: Response):
+    res.headers["Cache-Control"] = "no-store"
+    with db() as c:
+        return {"boxes": {fingerprint(row["email"].lower()): row["id"] for row in c.execute(
+            "select id,email from accounts where owner=%s", (user(c, req),)
+        )}}
+
+
+def reserve_local(c, owner, i, d):
+    # Same account lock and unique (aid,mid) as the server worker. Never grant
+    # a second attempt if the first HTTP response or SMTP acknowledgement is lost.
+    with c.transaction():
+        row = c.execute("select email from accounts where id=%s and owner=%s for update",
+                        (i, owner)).fetchone()
+        if not row or fingerprint(row["email"].lower()) != d.mailbox:
+            err("邮箱绑定已变更", 409)
+        now = time.time()
+        recent = c.execute(
+            "select sender from events where aid=%s and reserved and ts>%s",
+            (i, now - DAY),
+        ).fetchall()
+        if len(recent) >= 50 or any(
+            e["sender"] == "local:" + d.sender or fingerprint(e["sender"]) == d.sender
+            for e in recent
+        ):
+            return {"granted": False}
+        event = c.execute(
+            "insert into events(aid,mid,sender,name,result,ts,reserved) "
+            "values(%s,%s,%s,%s,%s,%s,true) on conflict do nothing returning id",
+            (i, d.mid, "local:" + d.sender, "本地自动回复", "本地已预留，发送结果请查看本机", now),
+        ).fetchone()
+        return {"granted": bool(event)}
+
+
+@app.post("/api/{i}/reply-claim")
+def reply_claim(i: int, d: ReplyClaim, req: Request):
+    with db() as c:
+        return reserve_local(c, user(c, req), i, d)
 
 
 @app.post("/api/{i}/disconnect")

@@ -88,10 +88,48 @@ pub fn mode_info(window: WebviewWindow) -> Value {
            "remembered":remembered(app),"running":app.get_webview_window("local").is_some()})
 }
 
+// Only send the exact configured HTTPS site's host-only session to our
+// trusted subprocess. Do not expose HTTP-only cookies to either webview.
+fn hub_session(app: &AppHandle) -> Value {
+    let Some(site) = super::saved(app) else {
+        return Value::Null;
+    };
+    let token = app
+        .get_webview_window("mail")
+        .and_then(|w| w.cookies_for_url(site.clone()).ok())
+        .and_then(|cookies| {
+            cookies.into_iter().find(|c| {
+                c.name() == "__Host-hub"
+                    && c.secure() == Some(true)
+                    && c.http_only() == Some(true)
+                    && c.path() == Some("/")
+                    && c.domain()
+                        .is_some_and(|domain| Some(domain) == site.host_str())
+            })
+        })
+        .map(|cookie| cookie.value().to_owned());
+    json!({"origin":site.origin().ascii_serialization(), "token":token})
+}
+
+pub fn refresh_session(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        if app.get_webview_window("local").is_some() {
+            let session = hub_session(&app);
+            if let Ok(mut guard) = ENGINE.try_lock() {
+                if let Some(engine) = guard.as_mut() {
+                    let _ = engine.request("_session", session);
+                }
+            }
+        }
+    });
+}
+
 #[tauri::command]
 pub async fn local_api(window: WebviewWindow, path: String, data: Value) -> Result<Value, String> {
     if !(window.label() == "local" || window.label().starts_with("write-local-"))
-        || path == "unlock"
+        || matches!(path.as_str(), "unlock" | "_session")
     {
         return Err("仅限本地邮箱窗口".into());
     }
@@ -139,7 +177,7 @@ pub async fn start_local(
     }
     let h = app.clone();
     let engine = tauri::async_runtime::spawn_blocking(move || -> Result<Engine, String> {
-        let data = if automatic {
+        let mut data = if automatic {
             if create || !remembered(&h) {
                 return Err("请手动解锁本机邮箱".into());
             }
@@ -150,6 +188,7 @@ pub async fn start_local(
         } else {
             json!({"password":password,"create":create,"remember":remember})
         };
+        data["hub"] = hub_session(&h);
         let mut engine = Engine::start(&h)?;
         let r = engine.request("unlock", data)?;
         if r["value"] != true {

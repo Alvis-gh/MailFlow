@@ -1,9 +1,13 @@
-"""Desktop-only stdio process. No web server, PostgreSQL connection or mail hub."""
+"""Desktop-only stdio process. No listening socket or PostgreSQL connection."""
 
 import base64
 import certifi
+import email
+from email.utils import parseaddr
+from email import policy
 import contextlib
 import hashlib
+import httpx
 import json
 import os
 from pathlib import Path
@@ -139,6 +143,10 @@ def initialize(path, key):
     providers.vault = Fernet(key)
     providers.tls.load_verify_locations(cafile=certifi.where())
     request = app.LocalRequest(lambda: Store(path))
+    with request.store() as c:
+        c.execute("""CREATE TABLE IF NOT EXISTS reply_queue (
+            aid INTEGER REFERENCES accounts ON DELETE CASCADE, rid TEXT,
+            received REAL, headers TEXT, PRIMARY KEY(aid,rid))""")
 
 
 def bind(d):
@@ -199,55 +207,126 @@ def bind(d):
 wake = threading.Event()
 
 
+class CoordinationError(Exception):
+    pass
+
+
+# The native host supplies the configured origin and the matching session over
+# private stdin. Neither the session nor local mail is returned to a webview.
+hub = None
+site_file = None
+
+
+def claim_reply(email, key, sender):
+    session = hub
+    try:
+        origin = session["origin"]
+        if not origin.startswith("https://") or site_file.read_text().strip().rstrip("/") != origin:
+            raise CoordinationError()
+        if not session.get("token"):
+            raise CoordinationError()
+        with httpx.Client(base_url=origin, timeout=4, follow_redirects=False,
+                          verify=providers.tls, trust_env=False,
+                          headers={"Origin": origin, "X-Hub": "1"},
+                          cookies={"__Host-hub": session["token"]}) as client:
+            boxes = client.get("/api/reply-boxes").raise_for_status().json()["boxes"]
+            mailbox = app.fingerprint(email.lower())
+            if not isinstance(boxes, dict):
+                raise CoordinationError()
+            if mailbox not in boxes:
+                return True
+            aid = int(boxes[mailbox])
+            result = client.post(f"/api/{aid}/reply-claim",
+                                 json=dict(mailbox=mailbox, mid=key, sender=sender))
+            granted = result.raise_for_status().json()["granted"]
+            if not isinstance(granted, bool):
+                raise CoordinationError()
+            return granted
+    except Exception as exc:
+        raise CoordinationError() from exc
+
+
+class NeedsClaim(Exception):
+    pass
+
+
+def defer(*_):
+    raise NeedsClaim()
+
+
+def ingest(c, a, rid, ts, message):
+    if site_file is None or not site_file.exists():
+        return worker.process(c, a, rid, ts, message)
+    try:
+        # Validate locally first. Roll back before any network call, including
+        # the messages insert. The durable queue precedes the sync checkpoint.
+        worker.process(c, a, rid, ts, message, defer)
+    except NeedsClaim:
+        c.execute("INSERT OR IGNORE INTO reply_queue VALUES(?,?,?,?)",
+                  (a["id"], rid, ts, providers.seal(message.as_string())))
+
+
+def drain(c, a):
+    aid = a["id"]
+    c.execute("DELETE FROM reply_queue WHERE aid=? AND received<?", (aid, time.time()-86400))
+    rows = c.execute("SELECT rid,received FROM reply_queue WHERE aid=? ORDER BY received LIMIT 100",
+                     (aid,)).fetchall()
+    for row in rows:
+        rid, ts = row["rid"], row["received"]
+        data = c.execute("SELECT headers FROM reply_queue WHERE aid=? AND rid=?", (aid, rid)).fetchone()
+        if not data:
+            continue
+        message = email.message_from_string(providers.reveal(data["headers"]), policy=policy.default)
+        try:
+            worker.process(c, a, rid, ts, message, defer)
+        except NeedsClaim:
+            key = app.fingerprint(str(message.get("Message-ID", "")).strip())
+            sender = parseaddr(str(message.get("From", "")))[1].lower()[:254]
+            granted = claim_reply(a["email"], key, app.fingerprint(sender))
+            worker.process(c, a, rid, ts, message, lambda *_: granted)
+        c.execute("DELETE FROM reply_queue WHERE aid=? AND rid=?", (aid, rid))
+
+
 def sync(aid):
     with request.store() as c:
         a = c.execute("SELECT * FROM accounts WHERE id=?", (aid,)).fetchone()
         if not a:
             return
         try:
-            for rid, ts, message in providers.headers(a, c):
-                worker.process(c, a, rid, ts, message)
-                if a["kind"] != "outlook":
-                    c.execute("UPDATE accounts SET cursorval=? WHERE id=?", (rid, aid))
-            c.execute(
-                "DELETE FROM messages WHERE aid=? AND id NOT IN (SELECT id FROM messages WHERE aid=? ORDER BY received DESC LIMIT 300)",
-                (aid, aid),
-            )
-            c.execute(
-                "DELETE FROM events WHERE aid=? AND ts<?",
-                (aid, time.time() - 30 * 86400),
-            )
+            try:
+                worker.collect(c, a, providers.headers, ingest)
+            finally:
+                drain(c, a)
             status = "正常"
-        except Exception:
-            status = "同步异常，请检查网络或授权"
+        except CoordinationError:
+            status = "防重复校验待重试，请检查服务器版本和登录"
+        except Exception as exc:
+            status = worker.failure(exc)
         c.execute(
             "UPDATE accounts SET checked=?,status=? WHERE id=?",
             (time.time(), status, aid),
         )
 
 
+def due_accounts():
+    with request.store() as c:
+        return [
+            a["id"] for a in c.execute(
+                "SELECT id FROM accounts WHERE checked + CASE WHEN status IN "
+                "('同步异常，请检查授权','服务商限流，稍后重试') THEN 600 ELSE 60 END < ? ORDER BY checked",
+                (time.time(),),
+            )
+        ]
+
+
 def poll():
-    while True:
-        wake.clear()
-        try:
-            with request.store() as c:
-                ids = [
-                    a["id"]
-                    for a in c.execute(
-                        "SELECT id FROM accounts WHERE checked + CASE WHEN status='正常' THEN 60 ELSE 600 END < ? ORDER BY checked",
-                        (time.time(),),
-                    )
-                ]
-            for aid in ids:
-                sync(aid)
-        except Exception:
-            pass
-        wake.wait(5)
+    worker.schedule(due_accounts, sync, wake)
 
 
 def dispatch(path, d):
     if path == "state":
-        return dict(app.state(request), owner="本地独立模式", ms=True)
+        return dict(app.state(request), owner="本地独立模式", ms=True,
+                    coordinated=bool(site_file and site_file.exists()))
     if path == "bind":
         return bind(d)
     parts = path.split("/")
@@ -279,6 +358,8 @@ def dispatch(path, d):
 
 
 def main(path):
+    global hub, site_file
+    site_file = path.with_name("site")
     os.umask(0o077)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     active = False
@@ -293,6 +374,7 @@ def main(path):
                     key = remembered_key(path, data["cached"])
                 else:
                     key = unlock(path, data["password"], data["create"])
+                hub = data.get("hub")
                 initialize(path, key)
                 active = True
                 threading.Thread(target=poll, daemon=True).start()
@@ -301,6 +383,9 @@ def main(path):
                     # The native host consumes this field. Never forward it to the webview.
                     response["unlockKey"] = key.decode("ascii")
                 del data, obj, line, key
+            elif obj["path"] == "_session":
+                hub = obj["data"]
+                response = {"value": True}
             else:
                 response = {"value": dispatch(obj["path"], obj.get("data") or {})}
         except Problem as exc:

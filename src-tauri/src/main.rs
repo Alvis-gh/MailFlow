@@ -456,6 +456,7 @@ fn main() {
         .setup(|app| {
             let h = app.handle();
             TRAY.store(tray(h).is_ok(), Ordering::Relaxed);
+            local::refresh_session(h);
             let setup = WebviewWindowBuilder::new(h, "setup", WebviewUrl::App("index.html".into()))
                 .title("MailFlow · 连接模式与设置")
                 .inner_size(540., 750.)

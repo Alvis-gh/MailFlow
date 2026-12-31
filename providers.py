@@ -11,12 +11,12 @@ import smtplib
 import ssl
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from email import policy
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from html.parser import HTMLParser
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 import msal
@@ -86,9 +86,16 @@ def microsoft(cache):
 
 
 def graph(token, path, method=None, **kw):
+    url = "https://graph.microsoft.com/v1.0/me" + path
+    if path.startswith("https://"):
+        parsed = urlsplit(path)
+        if (parsed.netloc != "graph.microsoft.com" or parsed.fragment
+                or not parsed.path.startswith("/v1.0/") or method or "json" in kw):
+            raise ValueError("invalid Graph continuation")
+        url = path
     res = httpx.request(
         method or ("POST" if "json" in kw else "GET"),
-        "https://graph.microsoft.com/v1.0/me" + path,
+        url,
         headers={
             "Authorization": "Bearer " + token,
             "Prefer": 'outlook.body-content-type="text"',
@@ -274,25 +281,49 @@ def send(a, c, to="", subject="", body="", mid="", files=()):
         smtp.send_message(m)
 
 
+def checkpoint(c, a, value):
+    c.execute("update accounts set cursorval=%s where id=%s", (value, a["id"]))
+
+
 def graph_list(a, c):
+    # Bound the query before fetching page one. New arrivals belong to the next
+    # scan. Replay an overlap for delayed indexing and timestamp ties.
+    end = int(time.time())
+    cursor = a["cursorval"] or ""
+    since = int(cursor[3:]) if cursor.startswith("g1:") else max(end - 86400, int(a["created"]))
+    since = max(0, min(since, end) - 300)
+
+    def utc(t):
+        return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
     token = access(a, c)
-    options = {
-        "$top": 50,
-        "$orderby": "receivedDateTime desc",
-        "$select": "id,receivedDateTime,internetMessageHeaders",
-    }
-    for item in reversed(
-        graph(token, "/mailFolders/inbox/messages", params=options)["value"]
-    ):
-        raw = "\r\n".join(
-            h["name"] + ": " + h["value"]
-            for h in item.get("internetMessageHeaders", [])
-        )
-        yield (
-            item["id"],
-            datetime.fromisoformat(item["receivedDateTime"]).timestamp(),
-            email.message_from_string(raw, policy=policy.default),
-        )
+    path = "/mailFolders/inbox/messages"
+    params = {"$top": 50, "$orderby": "receivedDateTime asc",
+              "$filter": f"receivedDateTime ge {utc(since)} and receivedDateTime lt {utc(end)}",
+              "$select": "id,receivedDateTime,internetMessageHeaders"}
+    seen = set()
+    while True:
+        page = graph(token, path, params=params) if params else graph(token, path)
+        for item in page["value"]:
+            raw = "\r\n".join(
+                h["name"] + ": " + h["value"]
+                for h in item.get("internetMessageHeaders", [])
+            )
+            yield (item["id"], datetime.fromisoformat(item["receivedDateTime"].replace("Z","+00:00")).timestamp(),
+                   email.message_from_string(raw, policy=policy.default))
+        link = page.get("@odata.nextLink")
+        if not link:
+            break
+        url = urlsplit(link)
+        if (url.scheme != "https" or url.netloc.lower() != "graph.microsoft.com"
+                or not url.path.lower().endswith("/messages")
+                or not url.query or url.fragment or url.query in seen):
+            raise ValueError("invalid Graph continuation")
+        seen.add(url.query)
+        path = link
+        params = None
+    # Only advance after the caller processed the final item successfully.
+    checkpoint(c, a, "g1:" + str(end))
 
 
 def headers(a, c):
@@ -307,30 +338,36 @@ def headers(a, c):
         if code != "OK":
             raise ValueError()
         ids = sorted(int(i) for i in found[0].split() if int(i) >= first)
-        ids = ids[:50] if previous == validity else ids[-40:]
-        if not ids:
-            if previous != validity:
-                c.execute(
-                    "update accounts set cursorval=%s where id=%s",
-                    (validity + ":0", a["id"]),
-                )
-            return
-        code, rows = im.uid(
-            "fetch", ",".join(map(str, ids)), "(UID INTERNALDATE BODY.PEEK[HEADER])"
-        )
-        if code != "OK":
-            raise ValueError()
-        batch = []
-        for row in rows:
-            if not isinstance(row, tuple):
-                continue
-            n = int(re.search(rb"UID (\d+)", row[0])[1])
-            ts = time.mktime(imaplib.Internaldate2tuple(row[0]))
-            batch.append(
-                (n, ts, email.message_from_bytes(row[1], policy=policy.default))
-            )
-        for n, ts, m in sorted(batch, key=lambda x: x[0]):
-            yield validity + ":" + str(n), ts, m
+        if previous != validity and len(ids) > 40:
+            # Preserve the recent preview, plus all mail eligible for a new rule
+            # even on first sync or a UIDVALIDITY reset. IMAP SINCE uses local dates.
+            day = datetime.fromtimestamp(time.time() - 2*86400, timezone.utc)
+            month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[day.month-1]
+            code, recent = im.uid("search", None, "SINCE", f"{day.day:02}-{month}-{day.year}")
+            if code != "OK":
+                raise ValueError("IMAP recent search failed")
+            ids = sorted(set(ids[-40:]).union(map(int, recent[0].split())))
+        if not ids and previous != validity:
+            checkpoint(c, a, validity + ":0")
+        for offset in range(0, len(ids), 50):
+            wanted = ids[offset:offset+50]
+            code, rows = im.uid("fetch", ",".join(map(str, wanted)), "(UID INTERNALDATE BODY.PEEK[HEADER])")
+            if code != "OK":
+                raise ValueError()
+            batch = {}
+            for row in rows:
+                if not isinstance(row, tuple):
+                    continue
+                n = int(re.search(rb"UID (\d+)", row[0])[1])
+                if n in wanted:
+                    batch[n] = (time.mktime(imaplib.Internaldate2tuple(row[0])),
+                                email.message_from_bytes(row[1], policy=policy.default))
+            for n in wanted:
+                if n not in batch:
+                    # A partial FETCH must never skip over an earlier UID. If
+                    # expunged, the next SEARCH will no longer include it.
+                    raise ValueError("incomplete IMAP fetch")
+                yield validity + ":" + str(n), *batch[n]
 
 
 class Text(HTMLParser):

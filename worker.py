@@ -1,13 +1,13 @@
 import base64
-import concurrent.futures
-import hashlib
+import threading
 import socket
+import sys
 import time
 from email.utils import parseaddr
 
 import httpx
 
-from app import db, identity, rules, rule_files
+from app import db, identity, rules, rule_files, fingerprint
 from engine import guard, match
 from providers import COMPANIES, INDEPENDENT, DOMAIN, headers, reveal, send
 
@@ -38,12 +38,13 @@ def sieve(a):
         return response()
 
 
-def process(c, a, rid, ts, m):
+def process(c, a, rid, ts, m, claim=None):
     i = a["id"]
     now = time.time()
     sender = parseaddr(str(m.get("From", "")))[1].lower()[:254]
+    sender = sender.replace("\x00", " ")
     sender_domain = sender.rsplit("@", 1)[-1]
-    subject = " ".join(str(m.get("Subject", "")).split())[:400]
+    subject = " ".join(str(m.get("Subject", "")).replace("\x00", " ").split())[:400]
     with c.transaction():
         if not c.execute(
             "select id from accounts where id=%s for update", (i,)
@@ -74,14 +75,16 @@ def process(c, a, rid, ts, m):
         if not reason and a["kind"] == "corp" and sieve(a):
             reason = "原网页邮箱规则已启用"
         counts = c.execute(
-            "select count(*) n,count(*) filter(where sender=%s) repeat from events where aid=%s and reserved and ts>%s",
-            (sender, i, now - 86400),
+            "select count(*) n,count(*) filter(where sender in (%s,%s)) repeat from events where aid=%s and reserved and ts>%s",
+            (sender, "local:" + fingerprint(sender), i, now - 86400),
         ).fetchone()
         if not reason and counts["repeat"]:
             reason = "同一发件人 24 小时内已处理"
         if not reason and counts["n"] >= 50:
             reason = "已达 24 小时 50 封上限"
-        key = hashlib.sha256((mid or rid).encode()).hexdigest()
+        key = fingerprint(mid or rid)
+        if not reason and claim and not claim(a["email"], key, fingerprint(sender)):
+            reason = "另一模式已预留或达到共享限频"
         event = c.execute(
             "insert into events(aid,mid,sender,name,result,ts,reserved) values(%s,%s,%s,%s,%s,%s,%s) on conflict do nothing returning id",
             (
@@ -115,6 +118,19 @@ def process(c, a, rid, ts, m):
     c.execute("update events set result=%s where id=%s", (status, event["id"]))
 
 
+def collect(c, a, source, handle=process):
+    i = a["id"]
+    for rid, ts, m in source(a, c):
+        handle(c, a, rid, ts, m)
+        if a["kind"] != "outlook":
+            c.execute("update accounts set cursorval=%s where id=%s", (rid, i))
+    c.execute(
+        "delete from messages where aid=%s and id not in (select id from messages where aid=%s order by received desc,id desc limit 300)",
+        (i, i),
+    )
+    c.execute("delete from events where aid=%s and ts<%s", (i, time.time() - 30 * 86400))
+
+
 def sync(i):
     with db() as c:
         if not c.execute("select pg_try_advisory_lock(%s) ok", (i,)).fetchone()["ok"]:
@@ -125,22 +141,11 @@ def sync(i):
         try:
             if identity(a["owner"].split("|")[0]) != a["owner"]:
                 raise PermissionError()
-            for rid, ts, m in headers(a, c):
-                process(c, a, rid, ts, m)
-                if a["kind"] != "outlook":
-                    c.execute("update accounts set cursorval=%s where id=%s", (rid, i))
+            collect(c, a, headers)
             status = "正常"
-            c.execute(
-                "delete from messages where aid=%s and id not in (select id from messages where aid=%s order by received desc limit 300)",
-                (i, i),
-            )
-            c.execute(
-                "delete from events where aid=%s and ts<%s",
-                (i, time.time() - 30 * 86400),
-            )
         except Exception as e:
             print("sync", i, type(e).__name__, flush=True)
-            status = "同步异常，请检查授权"
+            status = failure(e)
         c.execute(
             "update accounts set checked=%s,status=%s where id=%s",
             (time.time(), status, i),
@@ -157,16 +162,51 @@ def due_accounts():
         return [
             r["id"]
             for r in c.execute(
-                "select id from accounts where checked+case when status='正常' then 60 else 600 end < %s"
+                "select id from accounts where checked+case when status in ('正常','同步异常，稍后重试') then 60 else 600 end < %s"
                 + active + " order by checked",
                 (time.time(),),
             )
         ]
 
 
+def failure(exc):
+    if isinstance(exc, PermissionError):
+        return "同步异常，请检查授权"
+    if isinstance(exc, httpx.HTTPStatusError):
+        if exc.response.status_code in (401, 403):
+            return "同步异常，请检查授权"
+        if exc.response.status_code == 429:
+            return "服务商限流，稍后重试"
+    return "同步异常，稍后重试"
+
+
+def schedule(due, run, wake):
+    # At most one job per mailbox. Never wait for an entire batch to finish.
+    pending = {}
+
+    def task(i):
+        try:
+            run(i)
+        except Exception as exc:
+            print("mailbox task failed", i, type(exc).__name__, file=sys.stderr, flush=True)
+
+    while True:
+        wake.clear()
+        pending = {i: t for i, t in pending.items() if t.is_alive()}
+        try:
+            if len(pending) < 4:
+                for i in due():
+                    if i not in pending:
+                        # Local workers must not hold the process open after lock.
+                        t = threading.Thread(target=task, args=(i,), daemon=True)
+                        t.start()
+                        pending[i] = t
+                    if len(pending) == 4:
+                        break
+        except Exception as exc:
+            print("mailbox scheduler", type(exc).__name__, file=sys.stderr, flush=True)
+        wake.wait(4)
+
+
 if __name__ == "__main__":
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        while True:
-            ids = due_accounts()
-            list(pool.map(sync, ids))
-            time.sleep(4)
+    schedule(due_accounts, sync, threading.Event())
