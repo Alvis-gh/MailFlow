@@ -84,15 +84,37 @@ def identity(email):
         return email + "|" + r[0] if r else None
 
 
-def user(c, req):
+# Independent accounts revoke sessions transactionally on reset/disable.
+# Legacy mail authentication cannot observe external password changes immediately.
+DAY = 86400
+SESSION_TTL = 400 * DAY if INDEPENDENT else 12 * 3600
+
+
+def set_session_cookie(res, token):
+    res.set_cookie(
+        "__Host-hub", token, secure=True, httponly=True, samesite="lax",
+        max_age=SESSION_TTL, path="/",
+    )
+
+
+def user(c, req, res=None):
     if isinstance(req, LocalRequest):
         return "local"
+    now = time.time()
     s = c.execute(
-        "select owner from sessions where sid=%s and expires>%s",
-        (sid(req), time.time()),
+        "select owner,expires from sessions where sid=%s and expires>%s",
+        (sid(req), now),
     ).fetchone()
     if not s or identity(s["owner"].split("|")[0]) != s["owner"]:
         err("请重新登录", 401)
+    # The state endpoint runs on startup and periodically while the app is open.
+    # Never recreate a session removed by logout, password reset or disable.
+    if INDEPENDENT and res is not None and s["expires"] <= now + SESSION_TTL - DAY:
+        if c.execute(
+            "update sessions set expires=%s where sid=%s and owner=%s and expires=%s and expires>%s",
+            (now + SESSION_TTL, sid(req), s["owner"], s["expires"], now),
+        ).rowcount:
+            set_session_cookie(res, req.cookies["__Host-hub"])
     return s["owner"]
 
 
@@ -134,18 +156,10 @@ def issue_session(c, req, res, u):
         (
             hashlib.sha256(token.encode()).hexdigest(),
             u,
-            time.time() + 43200,
+            time.time() + SESSION_TTL,
         ),
     )
-    res.set_cookie(
-        "__Host-hub",
-        token,
-        secure=True,
-        httponly=True,
-        samesite="lax",
-        max_age=43200,
-        path="/",
-    )
+    set_session_cookie(res, token)
 
 
 def record_attempt(c, name):
@@ -320,9 +334,9 @@ def rules(c, i):
 
 
 @app.get("/api/state")
-def state(req: Request):
+def state(req: Request, res: Response = None):
     with db(req) as c:
-        u = user(c, req)
+        u = user(c, req, res)
         boxes = c.execute(
             "select id,email,kind,status,checked from accounts where owner=%s order by id",
             (u,),
