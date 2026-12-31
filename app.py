@@ -1,4 +1,6 @@
 import mailfiles
+import richmail
+from providers import ConsentRequired, PartialDelivery
 import hub_users
 from urllib.parse import quote
 import hashlib
@@ -345,6 +347,7 @@ def state(req: Request, res: Response = None):
         ).fetchall()
         for a in boxes:
             a["rules"] = rules(c, a["id"])
+            a["signature"] = signature(c, a["id"])
 
         def recent(table, fields, sort):
             return c.execute(
@@ -432,7 +435,7 @@ def checked_files(entries, old=()):
     try:
         return mailfiles.validate(entries, old)
     except (ValueError, KeyError, TypeError, AttributeError):
-        err("附件无效或过大，请重新选择。最多 10 个非空文件，合计不超过 2 MB")
+        err("附件无效或过大，请重新选择。最多 10 个非空文件，合计不超过 20 MiB")
 
 
 def rule_files(c, aid, rid, changed=None):
@@ -443,7 +446,33 @@ def rule_files(c, aid, rid, changed=None):
     return json.loads(reveal(row["file_blob"])) if row["file_blob"] else []
 
 
+def signature(c, aid):
+    row = c.execute("select content from signatures where aid=%s", (aid,)).fetchone()
+    return reveal(row["content"]) if row else ""
+
+
+class Signature(BaseModel):
+    html: str = Field(max_length=16000)
+
+
+@app.post("/api/{i}/signature")
+def save_signature(i: int, d: Signature, req: Request):
+    with db(req) as c:
+        account(c, user(c, req), i)
+        html = richmail.clean(d.html)
+        if len(richmail.plain(html)) > 3000:
+            err("签名过长，请缩短到 3000 字以内")
+        if richmail.plain(html):
+            c.execute("""insert into signatures(aid,content) values(%s,%s)
+                         on conflict(aid) do update set content=excluded.content""", (i, seal(html)))
+        else:
+            c.execute("delete from signatures where aid=%s", (i,))
+    return True
+
+
 class Rule(BaseModel):
+    html: str = Field(default="", max_length=50000)
+    useSignature: bool = False
     files: list[dict] | None = Field(default=None, max_length=10)
     id: int = 0
     name: str = Field(min_length=1, max_length=60)
@@ -470,6 +499,7 @@ def put(i: int, d: Rule, req: Request):
             err("检查地址、回复内容或生效时间")
         if t == a["email"]:
             err("不能回复自己")
+        d.html = richmail.clean(d.html)
         d.target = t
         d.keyword = d.keyword.strip()
         old = rule_files(c,i,d.id) if d.id else []
@@ -502,7 +532,12 @@ def remove(i: int, rid: int, req: Request):
 
 class Letter(BaseModel):
     files: list[dict] = Field(default_factory=list, max_length=10)
-    to: str = Field(max_length=254)
+    to: str = Field(max_length=13000)
+    cc: str = Field(default="", max_length=13000)
+    bcc: str = Field(default="", max_length=13000)
+    html: str = Field(default="", max_length=200000)
+    quote: str = Field(default="", max_length=151000)
+    useSignature: bool = False
     subject: str = Field(max_length=300)
     body: str = Field(default="", max_length=30000)
 
@@ -520,15 +555,21 @@ def preview(i: int, req: Request, d: Letter):
 def compose(i: int, req: Request, d: Letter):
     with db(req) as c:
         a = account(c, user(c, req), i)
-        if (
-            not address(d.to.lower())
-            or re.search("[\r\n]", d.subject)
-            or (not d.body.strip() and not d.files)
-        ):
-            err()
+        try:
+            to, cc, bcc = richmail.recipients(d.to, d.cc, d.bcc)
+        except ValueError:
+            err("请检查收件、抄送和密送地址，合计最多 50 人，至少填写一位收件人")
+        if re.search("[\r\n]", d.subject) or not (d.body.strip() or d.files or d.quote):
+            err("请检查主题并填写正文或添加附件")
+        body, html = richmail.format_message(d.body, d.html,
+            signature(c, i) if d.useSignature else "", d.quote)
         files = checked_files(d.files)
         try:
-            send(a, c, d.to, d.subject, d.body, files=files)
+            send(a, c, to, d.subject, body, files=files, html=html, cc=cc, bcc=bcc)
+        except ConsentRequired:
+            err("请到我的邮箱重新授权 Outlook 后再发送大附件")
+        except PartialDelivery:
+            err("部分地址被拒收，其余已提交。请先确认收件情况，避免重复发送")
         except Exception:
             err("未确认发送结果，请先检查原邮箱，避免重复发送")
     return True

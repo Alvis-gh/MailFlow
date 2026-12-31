@@ -70,7 +70,7 @@ sudo -u mailhub psql -X -d mailhub -c '\dt'
 
 ```bash
 sudo install -d -m 755 /opt/nxl-hub /opt/nxl-hub/dist /opt/nxl-hub-env
-sudo install -m 644 app.py hub_users.py providers.py worker.py engine.py mailfiles.py /opt/nxl-hub/
+sudo install -m 644 app.py hub_users.py providers.py worker.py engine.py mailfiles.py richmail.py /opt/nxl-hub/
 sudo cp -R dist/. /opt/nxl-hub/dist/
 sudo chmod -R a+rX /opt/nxl-hub/dist
 sudo /usr/bin/python3 -m venv /opt/nxl-hub-env/build
@@ -256,3 +256,10 @@ GRANT SELECT ON hub_identity TO mailhub;
 先备份数据库，更新同一版本的 app.py、providers.py、worker.py 和网页资源，重启 API 与后台任务，再升级桌面端。此版本复用原有账户同步进度和回复记录表，无需新增 PostgreSQL 表。请让反向代理透传 GET /api/reply-boxes 和 POST /api/{i}/reply-claim，禁止缓存。未登录时前者应返回 401。旧客户端不参与跨模式防重，升级完成前不要同时开启重复规则。
 
 本机首次解锁时会自动创建 SQLite 待校验队列。回退旧版前应先处理完该队列并关闭其中一端的自动回复。详见[使用指南](USAGE.md)。
+
+### 1.3.0 升级顺序
+
+1. 按照上面的维护步骤备份并停止 API 和后台任务。以数据库所有者在目标库重新执行 `schema.sql`，创建 `signatures` 表。保留原有加密密钥。桌面独立模式在解锁时自动建表。
+2. 同步安装本版本 Python 文件（包括 `richmail.py`），使用更新后的 `requirements.txt` 安装含 nh3 的依赖。用 `npm ci && npm run build` 重建网页。请同时更新前端、API 和后台任务，避免旧版丢弃新增字段。
+3. 按 `nginx.conf` 将请求体上限调到 `32m`，设置 `proxy_read_timeout 300s`。检查上游代理也能接收编码后的附件，执行 `sudo nginx -t && sudo systemctl reload nginx`。HTTP 413 表示需要检查各层上传限制。
+4. 启动服务。登录后为一个测试邮箱保存签名并刷新核对，给自有邮箱发送带附件的邮件，检查签名、密送和下载。Outlook 大附件需要 Mail.ReadWrite 和 Mail.Send，上传方式见[微软官方说明](https://learn.microsoft.com/en-us/graph/outlook-large-attachments)。

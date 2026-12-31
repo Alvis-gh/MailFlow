@@ -695,3 +695,10 @@ aside button.on:not(.primary) {
   background: var(--raised, white);
   border-color: var(--edge, #dce2ee);
 }
+.dialog.compose {width:min(760px,100%)}
+.signature, .formatted {overflow-wrap:anywhere;overflow:auto;line-height:1.65;padding:12px 0}
+.signature {font-size:14px;border-top:1px solid #8392ac44}
+.formatted table {border-collapse:collapse}
+.formatted td,.formatted th {border:1px solid #8190a344;padding:4px 8px}
+.formatted a,.signature a,.rich a {color:#2675da;text-decoration:underline}
+.formatted blockquote,.rich blockquote {margin:1em 0;padding-left:12px;border-left:3px solid #8096b566}

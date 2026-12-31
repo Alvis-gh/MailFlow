@@ -16,3 +16,4 @@ create table if not exists hub_users(
  enabled boolean not null default true
 );
 create index if not exists login_attempts on attempts(email,ts);
+create table if not exists signatures(aid int primary key references accounts on delete cascade, content text not null);

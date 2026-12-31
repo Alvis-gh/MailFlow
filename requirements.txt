@@ -4,3 +4,4 @@ cryptography==51.0.1
 httpx==0.29.0
 psycopg[binary]==3.3.11
 msal==1.40.0
+nh3==0.3.8

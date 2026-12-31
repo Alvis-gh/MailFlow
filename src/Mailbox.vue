@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { safeMail } from "./rich";
 import Attachments from "./Attachments.vue";
 import { previewType, rasterType } from "./preview.mjs";
 import { messageParts } from "./links.mjs";
@@ -53,6 +54,8 @@ const folder = ref(props.initial || "inbox"),
   items = ref<any[]>([]),
   more = ref(false),
   picked = ref<any>(),
+  markup = ref(""),
+  showRich = ref(true),
   body = ref(""),
   error = ref(""),
   problem = ref(""),
@@ -191,6 +194,8 @@ function clear() {
   marking.value = needAuth.value = false;
   preview++;
   picked.value = null;
+  markup.value = "";
+  showRich.value = true;
   body.value = "";
   details.value = false;
   problem.value = "";
@@ -231,6 +236,7 @@ async function show(m, focus = true) {
       const text = typeof data === "string" ? data : data.body;
       attachments.value = data.files || [];
       fileWarning.value = data.warning || "";
+      markup.value = safeMail(data.html);
       body.value = text;
       m.snippet = text.slice(0, 120);
       if (focus && m.unread) syncSeen(m);
@@ -374,8 +380,8 @@ function write(forward = false) {
         "",
       )
     ).slice(0, 300),
-    body:
-      "\n\n----- 原始邮件 -----\n" +
+    quote:
+      "----- 原始邮件 -----\n" +
       m.sender +
       " · " +
       stamp(m.received, true) +
@@ -673,9 +679,11 @@ onUnmounted(() => {
           <p v-else-if="problem">
             {{ problem }}<button @click="show(picked)">重试</button>
           </p>
-          <pre
-            v-else
-          ><template v-for="(part,index) in parts" :key="index"><a v-if="part.href" class="bodyLink" :href="part.href" :title="part.href" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{{part.text}}<bdi v-if="part.named">{{part.host}}</bdi></a><template v-else>{{part.text}}</template></template></pre>
+          <template v-else>
+          <button v-if="markup" @click="showRich=!showRich">{{showRich ? "查看纯文本" : "查看富文本"}}</button>
+          <div v-if="markup && showRich" class="formatted" v-html="markup"></div>
+          <pre v-else
+          ><template v-for="(part,index) in parts" :key="index"><a v-if="part.href" class="bodyLink" :href="part.href" :title="part.href" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">{{part.text}}<bdi v-if="part.named">{{part.host}}</bdi></a><template v-else>{{part.text}}</template></template></pre></template>
         </div>
       </div>
       <div v-else class="note"><MailOpen />选择一封邮件阅读</div>

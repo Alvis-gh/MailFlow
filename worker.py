@@ -7,7 +7,8 @@ from email.utils import parseaddr
 
 import httpx
 
-from app import db, identity, rules, rule_files, fingerprint
+from richmail import format_message
+from app import signature, db, identity, rules, rule_files, fingerprint
 from engine import guard, match
 from providers import COMPANIES, INDEPENDENT, DOMAIN, headers, reveal, send
 
@@ -102,7 +103,9 @@ def process(c, a, rid, ts, m, claim=None):
     # Reserve before SMTP. Never retry after an ambiguous SMTP response.
     try:
         files = rule_files(c, i, r["id"], r["changed"]) if r.get("files") else []
-        send(a, c, sender, "Re: " + subject[:180], r["body"], mid, files=files)
+        body, html = format_message(r["body"], r.get("html", ""),
+                                    signature(c, i) if r.get("useSignature") else "")
+        send(a, c, sender, "Re: " + subject[:180], body, mid, files=files, **({"html": html} if html else {}))
         status = "已提交"
     except httpx.HTTPStatusError as exc:
         status = "发送未确认，请检查原邮箱"

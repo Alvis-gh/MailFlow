@@ -1,3 +1,5 @@
+import base64
+import richmail
 import email
 from mailfiles import graph_files, smtp_files, mime_files, outlook_files
 import imaplib
@@ -15,7 +17,6 @@ from datetime import datetime, timezone
 from email import policy
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
-from html.parser import HTMLParser
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -85,7 +86,7 @@ def microsoft(cache):
     )
 
 
-def graph(token, path, method=None, **kw):
+def graph(token, path, method=None, *, rich=False, **kw):
     url = "https://graph.microsoft.com/v1.0/me" + path
     if path.startswith("https://"):
         parsed = urlsplit(path)
@@ -98,9 +99,9 @@ def graph(token, path, method=None, **kw):
         url,
         headers={
             "Authorization": "Bearer " + token,
-            "Prefer": 'outlook.body-content-type="text"',
+            "Prefer": 'outlook.body-content-type="html"' if rich else 'outlook.body-content-type="text"',
         },
-        timeout=18,
+        timeout=90 if "/attachments" in path else 18,
         **kw,
     )
     res.raise_for_status()
@@ -234,21 +235,70 @@ def inbox(a, *, readonly=True):
         yield conn
 
 
-def send(a, c, to="", subject="", body="", mid="", files=()):
+class PartialDelivery(Exception):
+    pass
+
+
+def upload_file(token, path, file):
+    if file["size"] < 3 * 1024 * 1024:
+        graph(token, path, json=graph_files([file])[0])
+        return
+    item = dict(attachmentType="file", name=file["name"], size=file["size"])
+    session = graph(token, path + "/createUploadSession", json={"AttachmentItem": item})
+    url = session["uploadUrl"]
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or parsed.netloc not in ("outlook.office.com", "outlook.office365.com"):
+        raise ValueError("unexpected upload host")
+    raw = base64.b64decode(file["data"], validate=True)
+    step = 320 * 1024 * 10
+    # The session URL is pre-authorized. Never forward the Graph bearer token.
+    with httpx.Client(timeout=90, follow_redirects=False) as client:
+        for start in range(0, len(raw), step):
+            end = min(start + step, len(raw))
+            response = client.put(url, content=raw[start:end], headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Range": f"bytes {start}-{end-1}/{len(raw)}",
+            })
+            response.raise_for_status()
+            if end == len(raw):
+                if response.status_code != 201:
+                    raise ValueError("incomplete upload")
+            elif response.json()["nextExpectedRanges"][0].split("-")[0] != str(end):
+                raise ValueError("unexpected upload offset")
+
+
+def send(a, c, to="", subject="", body="", mid="", files=(), *, html="", cc=(), bcc=()):
     automatic = bool(mid)
+    if isinstance(to, str):
+        to = [to] if to else []
     if a["kind"] == "outlook":
-        msg = dict(
-            subject=subject,
-            body=dict(contentType="Text", content=body),
-            toRecipients=[dict(emailAddress=dict(address=to))],
-        )
-        if files:
-            msg["attachments"] = graph_files(files)
+        msg = dict(subject=subject, body=dict(contentType="HTML" if html else "Text", content=html or body))
+        for name, group in (("toRecipients", to), ("ccRecipients", cc), ("bccRecipients", bcc)):
+            if group:
+                msg[name] = [dict(emailAddress=dict(address=addr)) for addr in group]
         if automatic:
             msg["internetMessageHeaders"] = [
                 dict(name="X-Auto-Response-Suppress", value="All"),
                 dict(name="X-Autoreply", value="yes"),
             ]
+        # Keep a margin for the attachment metadata and request envelope.
+        if files and sum(len(f["data"]) for f in files) + len(json.dumps(msg)) > 3800000:
+            token = access(a, c, write=True)
+            draft = graph(token, "/messages", json=msg)
+            path = "/messages/" + quote(draft["id"], safe="")
+            try:
+                for f in files:
+                    upload_file(token, path + "/attachments", f)
+            except Exception:
+                try:
+                    graph(token, path, method="DELETE")
+                except Exception:
+                    pass
+                raise
+            graph(token, path + "/send", method="POST")
+            return
+        if files:
+            msg["attachments"] = graph_files(files)
         graph(access(a, c), "/sendMail", json={"message": msg})
         return
     a = connection_account(a)
@@ -268,7 +318,9 @@ def send(a, c, to="", subject="", body="", mid="", files=()):
             return
         m = EmailMessage()
         m["From"] = a["email"]
-        m["To"] = to
+        m["To"] = ", ".join(to)
+        if cc:
+            m["Cc"] = ", ".join(cc)
         m["Subject"] = subject
         m["Date"] = formatdate(localtime=True)
         m["Message-ID"] = make_msgid(domain=a["email"].split("@")[1])
@@ -277,8 +329,13 @@ def send(a, c, to="", subject="", body="", mid="", files=()):
             m["In-Reply-To"] = mid
             m["X-Auto-Response-Suppress"] = "All"
         m.set_content(body)
+        if html:
+            m.add_alternative(html, subtype="html")
+        if files:
+            smtp.sock.settimeout(120)
         smtp_files(m, files)
-        smtp.send_message(m)
+        if smtp.send_message(m, to_addrs=[*to, *cc, *bcc]):
+            raise PartialDelivery()
 
 
 def checkpoint(c, a, value):
@@ -370,25 +427,19 @@ def headers(a, c):
                 yield validity + ":" + str(n), *batch[n]
 
 
-class Text(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.parts = []
-
-    def handle_data(self, data):
-        self.parts.append(data)
-
-
 def read(a, c, rid, folder="inbox", *, detail=False, selected=None):
     if a["kind"] == "outlook":
         token = access(a, c)
         if selected is not None:
             return outlook_files(graph, token, rid, selected)
         row = graph(token, "/messages/" + quote(rid, safe=""),
-                    params={"$select": "body,hasAttachments"})
+                    params={"$select": "body,hasAttachments"}, rich=detail)
         text = row["body"]["content"][:150000]
         if not detail:
             return text
+        html = richmail.clean(text) if row["body"].get("contentType", "").lower() == "html" else ""
+        if html:
+            text = richmail.plain(html)[:150000]
         files, warning = [], ""
         if row.get("hasAttachments"):
             try:
@@ -397,13 +448,13 @@ def read(a, c, rid, folder="inbox", *, detail=False, selected=None):
                     warning = "此附件类型请在原邮箱查看"
             except Exception:
                 warning = "附件列表读取失败，请重试或到原邮箱查看"
-        return dict(body=text, files=files, warning=warning)
+        return dict(body=text, html=html, files=files, warning=warning)
     validity, n = rid.split(":")
     with inbox(a) as im:
         select_folder(im, folder)
         if validity != im.response("UIDVALIDITY")[1][0].decode():
             raise ValueError()
-        limit = 12 * 1024 * 1024 if detail or selected is not None else 2097152
+        limit = 40 * 1024 * 1024 if detail or selected is not None else 2097152
         row = im.uid("fetch", n, f"(RFC822.SIZE BODY.PEEK[]<0.{limit}>)")[1][0]
         full = email.message_from_bytes(row[1], policy=policy.default)
         size = re.search(rb"RFC822.SIZE (\d+)", row[0])
@@ -415,7 +466,9 @@ def read(a, c, rid, folder="inbox", *, detail=False, selected=None):
         text = plain_body(full)
         if not detail:
             return text
-        return dict(body=text, files=[] if partial else mime_files(full),
+        part = full.get_body(preferencelist=("html",))
+        html = richmail.clean(part.get_content()[:150000]) if part and not part.get_filename() else ""
+        return dict(body=text, html=html, files=[] if partial else mime_files(full),
                     warning="邮件过大，请到原邮箱查看完整正文及附件" if partial else "")
 
 
@@ -425,9 +478,7 @@ def plain_body(full):
         return "无可预览的正文，请到原邮箱查看附件。"
     body = m.get_content()
     if m.get_content_type() == "text/html":
-        p = Text()
-        p.feed(body)
-        body = "\n".join(p.parts)
+        body = richmail.plain(richmail.clean(body[:150000]))
     return body[:150000]
 
 

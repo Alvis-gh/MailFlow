@@ -11,7 +11,7 @@ const size = (n) =>
     ? n + " B"
     : n < 1048576
       ? Math.ceil(n / 1024) + " KB"
-      : (n / 1048576).toFixed(2) + " MB";
+      : (n / 1048576).toFixed(2) + " MiB";
 const dragging = ref(false);
 async function pick(e) {
   dragging.value = false;
@@ -23,9 +23,9 @@ async function pick(e) {
   if (
     added.some((f) => !f.size) ||
     props.files.length + added.length > 10 ||
-    [...props.files, ...added].reduce((sum, f) => sum + f.size, 0) > 2097152
+    [...props.files, ...added].reduce((sum, f) => sum + f.size, 0) > 20971520
   ) {
-    error.value = "请选择非空文件，最多 10 个，合计不超过 2 MB。";
+    error.value = "请选择非空文件，最多 10 个，合计不超过 20 MiB。";
     return;
   }
   picking.value = true;
@@ -71,7 +71,7 @@ async function pick(e) {
           @change="pick"
       /></label>
       <small
-        >最多 10 个，合计 2 MB。{{
+        >最多 10 个，合计 20 MiB，邮箱服务商可能另有限制。{{
           mode === "rule" ? "每封命中此规则的回复都会附带所选文件。" : ""
         }}</small
       >
@@ -87,10 +87,10 @@ async function pick(e) {
       <button
         v-if="mode === 'receive'"
         type="button"
-        :disabled="disabled || file.size > 8388608"
+        :disabled="disabled || file.size > 26214400"
         @click="emit('download', file)"
       >
-        <Download />{{ file.size > 8388608 ? "请在原邮箱下载" : "下载" }}
+        <Download />{{ file.size > 26214400 ? "请在原邮箱下载" : "下载" }}
       </button>
       <button
         v-else

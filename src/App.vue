@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import RichEditor from "./RichEditor.vue";
+import { safeMail } from "./rich";
 import Attachments from "./Attachments.vue";
 import Mailbox from "./Mailbox.vue";
 import { ref, computed, onMounted, nextTick } from "vue";
@@ -77,7 +79,7 @@ function confirmRule(rule) {
     "启用自动回复？",
     `${sender} 将由${standalone ? "本机" : "服务器"}自动回复来自 ${scope} 的新邮件。` +
       (rule.keyword ? "仅匹配主题包含「" + rule.keyword + "」的邮件。" : "不限主题。") +
-      files + "\n请确认回复内容和附件适合这些收件人，并停用其他平台上的重复规则。",
+      (rule.useSignature ? "将附带此邮箱的签名。" : "") + files + "\n请确认回复内容和附件适合这些收件人，并停用其他平台上的重复规则。",
     "确认启用",
   );
 }
@@ -257,6 +259,7 @@ async function api(path, data?: any) {
     body: JSON.stringify(data),
     cache: "no-store",
   });
+  if (r.status === 413) throw Error("服务器上传限制过低，请减小附件或联系管理员");
   if (r.status === 401) {
     question.value?.answer(false);
     selections.value = pages.map(() => 0);
@@ -336,6 +339,8 @@ function open(name, data: any = {}) {
     priority: 10,
     enabled: false,
     unlimited: true,
+    useSignature: name === "写邮件",
+    body: "",
     keyword: "",
     subject: "",
     ...data,
@@ -356,6 +361,16 @@ async function submit() {
   if (f.value.picking) return;
   const a = f.value,
     i = a.aid;
+  if (modal.value === "邮件签名") {
+    if (a.body.length > 3000) throw Error("签名过长，请缩短到 3000 字以内");
+    await save(i + "/signature", {html:a.html || ""}, "签名已保存");
+    return;
+  }
+  if (modal.value === "写邮件" || modal.value.includes("规则")) {
+    if (a.body.length > (modal.value === "写邮件" ? 30000 : 5000)) throw Error("正文过长，请精简后提交");
+    if (!a.body?.trim() && !(modal.value === "写邮件" && (a.files.length || a.quote))) throw Error("请填写正文");
+    if (!box(i)?.signature) a.useSignature = false;
+  }
   if (modal.value === "添加邮箱") {
     if(standalone){
       await save("bind",a,"已连接本地邮箱");
@@ -712,6 +727,7 @@ onMounted(() => {
                 {{ names[r.kind] }} · {{ r.status }} · {{ local(r.checked) }}
               </p>
             </div>
+            <button @click="open('邮件签名', {aid:r.id, locked:true, html:r.signature})">邮件签名</button>
             <button @click="enter(r.id)">打开收件箱<ChevronRight /></button>
             <button
               v-if="r.kind === 'outlook'"
@@ -744,7 +760,7 @@ onMounted(() => {
       </p>
     </article>
     <div v-if="modal" class="overlay">
-      <form class="dialog" @submit.prevent="act(submit)">
+      <form class="dialog" :class="{compose:modal==='写邮件'}" @submit.prevent="act(submit)">
         <header>
           <h2>{{ modal }}</h2>
           <button
@@ -819,7 +835,11 @@ onMounted(() => {
               <option v-for="a in accounts" :value="a.id">{{ a.email }}</option>
             </select></label
           >
-          <template v-if="modal.includes('规则')">
+          <template v-if="modal === '邮件签名'">
+            <RichEditor label="签名内容" v-model:body="f.body" v-model:html="f.html" :limit="3000"/>
+            <p>新邮件、回复和转发默认附带此签名。自动回复需在规则中勾选。清空后保存即可删除。</p>
+          </template>
+          <template v-else-if="modal.includes('规则')">
             <div class="pair">
               <label
                 >规则名称<input
@@ -847,14 +867,7 @@ onMounted(() => {
                 v-model.trim="f.keyword"
                 placeholder="留空则不限制主题"
             /></label>
-            <label
-              >固定回复正文<textarea
-                v-model.trim="f.body"
-                maxlength="5000"
-                required
-                rows="5"
-              ></textarea>
-            </label>
+            <RichEditor label="固定回复正文" v-model:body="f.body" v-model:html="f.html" :limit="5000"/>
             <div class="pair">
               <label
                 >开始时间（可选）<input type="datetime-local" v-model="f.from"
@@ -882,18 +895,27 @@ onMounted(() => {
           >
           <template v-else
             ><label
-              >{{ modal === "写邮件" ? "收件人" : "模拟发件人"
-              }}<input type="email" required v-model.trim="f.to" /></label
-            ><label>主题<input v-model="f.subject" maxlength="300" /></label>
-            <label v-if="modal === '写邮件'"
-              >正文<textarea
-                :required="!f.files.length"
-                v-model="f.body"
-                rows="9"
-              ></textarea>
-            </label>
+              >{{ modal === "写邮件" ? "收件人" : "模拟发件人" }}
+              <input :type="modal === '写邮件' ? 'text' : 'email'" required v-model.trim="f.to" placeholder="name@example.com" /></label>
+            <template v-if="modal === '写邮件'">
+              <div class="pair">
+                <label>抄送<input v-model.trim="f.cc" placeholder="可选" /></label>
+                <label>密送<input v-model.trim="f.bcc" placeholder="其他收件人不可见" /></label>
+              </div>
+              <small>多个地址用逗号、分号或空格分隔，去重后最多 50 人。</small>
+            </template>
+            <label>主题<input v-model="f.subject" maxlength="300" /></label>
+            <RichEditor v-if="modal === '写邮件'" label="正文" v-model:body="f.body" v-model:html="f.html" :limit="30000"/>
             <p v-else>仅检查启用中的规则和优先级，不发信，不计入去重与限额。</p>
             <pre v-if="result">{{ result }}</pre>
+          </template>
+          <template v-if="modal === '写邮件' || modal.includes('规则')">
+            <template v-if="box(f.aid)?.signature">
+              <label class="inline"><input type="checkbox" v-model="f.useSignature"/>附带此邮箱的签名</label>
+              <div v-if="f.useSignature" class="signature" v-html="safeMail(box(f.aid).signature)"></div>
+            </template>
+            <small v-else>可在「我的邮箱」中设置邮件签名。</small>
+            <details v-if="f.quote"><summary>引用原邮件</summary><textarea rows="5" v-model="f.quote"></textarea></details>
           </template>
           <Attachments
             v-if="modal === '写邮件' || modal.includes('规则')"
@@ -923,7 +945,7 @@ onMounted(() => {
                   ? "发送邮件"
                   : modal === "试运行"
                     ? "检查匹配"
-                    : "保存规则"
+                    : modal === "邮件签名" ? "保存签名" : "保存规则"
           }}
         </button>
       </form>

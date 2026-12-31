@@ -144,6 +144,8 @@ def initialize(path, key):
     providers.tls.load_verify_locations(cafile=certifi.where())
     request = app.LocalRequest(lambda: Store(path))
     with request.store() as c:
+        c.execute("""CREATE TABLE IF NOT EXISTS signatures(
+            aid INTEGER PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, content TEXT NOT NULL)""")
         c.execute("""CREATE TABLE IF NOT EXISTS reply_queue (
             aid INTEGER REFERENCES accounts ON DELETE CASCADE, rid TEXT,
             received REAL, headers TEXT, PRIMARY KEY(aid,rid))""")
@@ -350,6 +352,7 @@ def dispatch(path, d):
         "rule": (app.Rule, app.put),
         "preview": (app.Letter, app.preview),
         "send": (app.Letter, app.compose),
+        "signature": (app.Signature, app.save_signature),
     }[action]
     value = fn(i, d=model.model_validate(d), req=request)
     if isinstance(value, app.Response):

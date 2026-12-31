@@ -1,12 +1,12 @@
-"""File attachments. Mail bodies and downloaded files never become page HTML."""
+"""File attachments. Downloaded files never become page HTML."""
 import base64
 import hashlib
 import mimetypes
 import re
 from urllib.parse import quote
 
-MAX_SEND = 2 * 1024 * 1024
-MAX_RECEIVE = 8 * 1024 * 1024
+MAX_SEND = 20 * 1024 * 1024
+MAX_RECEIVE = 25 * 1024 * 1024
 
 
 def filename(name):
@@ -87,7 +87,10 @@ def outlook_files(graph, token, rid, selected=None):
             if f["size"] > MAX_RECEIVE:
                 raise ValueError()
             data = graph(token, path + "/" + quote(selected, safe=""))
-            return name, base64.b64decode(data["contentBytes"], validate=True)
+            raw = base64.b64decode(data["contentBytes"], validate=True)
+            if len(raw) > MAX_RECEIVE:
+                raise ValueError()
+            return name, raw
         items.append(dict(id=f["id"], name=name, size=f["size"]))
     if selected is not None:
         raise LookupError()
