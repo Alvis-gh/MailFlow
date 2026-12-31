@@ -93,7 +93,7 @@ SESSION_TTL = 400 * DAY if INDEPENDENT else 12 * 3600
 def set_session_cookie(res, token):
     res.set_cookie(
         "__Host-hub", token, secure=True, httponly=True, samesite="lax",
-        max_age=SESSION_TTL, path="/",
+        max_age=None if token.startswith("session.") else SESSION_TTL, path="/",
     )
 
 
@@ -137,6 +137,7 @@ def save(c, u, email, kind, secret):
 
 
 class Auth(BaseModel):
+    remember: bool = True
     provider: str | None = None
     imap: str = Field(default="", max_length=253)
     smtp: str = Field(default="", max_length=253)
@@ -145,8 +146,9 @@ class Auth(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
-def issue_session(c, req, res, u):
-    token = secrets.token_urlsafe(40)
+def issue_session(c, req, res, u, remember=True):
+    # The prefix is covered by the session digest, including on renewal.
+    token = ("" if remember else "session.") + secrets.token_urlsafe(40)
     c.execute(
         "delete from sessions where sid=%s or expires<=%s",
         (sid(req), time.time()),
@@ -195,7 +197,7 @@ def independent_login(req, res, d):
                              (row["id"], row["password_hash"])).fetchone():
                 err("账号或密码错误")
             c.execute("delete from attempts where email=%s", (name,))
-            issue_session(c, req, res, f"{name}|{row['id']}")
+            issue_session(c, req, res, f"{name}|{row['id']}", d.remember)
     return True
 
 
@@ -252,7 +254,7 @@ def auth(req: Request, res: Response, d: Auth):
                     c.execute("delete from sessions where owner=%s", (u,))
             save(c, u, e, kind, a["secret"])
             if login:
-                issue_session(c, req, res, u)
+                issue_session(c, req, res, u, d.remember)
     return True
 
 

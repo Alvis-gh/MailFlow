@@ -103,6 +103,7 @@ const state = ref<any>(),
   ready = ref(false);
 const user = ref(""),
   pwd = ref(""),
+  remember = ref(true),
   consent = ref(false);
 const names = {
   imap: "自定义邮箱",
@@ -401,7 +402,7 @@ function edit(r) {
   });
 }
 async function login() {
-  await api("login", { email: user.value, password: pwd.value });
+  await api("login", { email: user.value, password: pwd.value, remember: remember.value });
   pwd.value = "";
   await load();
 }
@@ -498,11 +499,15 @@ onMounted(() => {
         <label
           >{{ independent ? "MailFlow 密码" : "邮箱密码" }}<input
             type="password"
-            autocomplete="current-password"
+            :autocomplete="remember ? 'current-password' : 'off'"
             v-model="pwd"
             required
             :placeholder="independent ? '请输入账号密码' : '请输入企业邮箱密码'"
         /></label>
+        <label class="inline">
+          <input type="checkbox" v-model="remember" />
+          {{ independent ? "记住密码，下次自动登录" : "记住密码（12 小时内）" }}
+        </label>
         <label class="inline"
           ><input
             type="checkbox"

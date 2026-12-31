@@ -36,3 +36,6 @@ dialog h2{margin:0 0 12px}
 dialog section{margin:15px 0 0}
 dialog button{text-align:center}
 #upgrade{background:#2054e6;color:white}
+
+#rememberRow{display:flex;align-items:center;gap:8px;margin-top:10px}
+#remember{width:auto;margin:0;accent-color:#2054e6}

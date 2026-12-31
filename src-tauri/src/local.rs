@@ -51,6 +51,29 @@ impl Engine {
     }
 }
 
+const STORAGE_ERROR: &str = "无法使用系统凭据库，请解锁凭据库或取消勾选「记住密码」后重试";
+
+fn credential(app: &AppHandle) -> Result<keyring::Entry, String> {
+    keyring::Entry::new(&app.config().identifier, "local-unlock-v1")
+        .map_err(|_| STORAGE_ERROR.to_owned())
+}
+
+fn remembered(app: &AppHandle) -> bool {
+    config(app).is_ok_and(|dir| dir.join("remember-local").is_file())
+}
+
+fn forget(app: &AppHandle) -> Result<(), String> {
+    if remembered(app) {
+        std::fs::remove_file(config(app).map_err(|_| FAILED)?.join("remember-local"))
+            .map_err(|_| "无法关闭自动解锁")?;
+        match credential(app)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => (),
+            Err(_) => return Err("自动解锁已关闭，系统凭据库中的旧密钥未能删除".into()),
+        }
+    }
+    Ok(())
+}
+
 pub fn active(app: &AppHandle) -> bool {
     config(app).is_ok_and(|dir| dir.join("local").exists())
 }
@@ -62,7 +85,7 @@ pub fn mode_info(window: WebviewWindow) -> Value {
     }
     let app = window.app_handle();
     json!({"version":app.package_info().version.to_string(),"local":active(app),"exists":config(app).is_ok_and(|p|p.join("mail.sqlite").exists()),
-           "running":app.get_webview_window("local").is_some()})
+           "remembered":remembered(app),"running":app.get_webview_window("local").is_some()})
 }
 
 #[tauri::command]
@@ -100,6 +123,8 @@ pub async fn start_local(
     window: WebviewWindow,
     password: String,
     create: bool,
+    remember: bool,
+    automatic: bool,
 ) -> Result<(), String> {
     if window.label() != "setup" {
         return Err("请从本地设置连接".into());
@@ -113,10 +138,36 @@ pub async fn start_local(
     check_write(&app)?;
     let h = app.clone();
     let engine = tauri::async_runtime::spawn_blocking(move || -> Result<Engine, String> {
+        let data = if automatic {
+            if create || !active(&h) || !remembered(&h) {
+                return Err("请手动解锁本机邮箱".into());
+            }
+            let cached = credential(&h)?
+                .get_password()
+                .map_err(|_| "无法读取解锁密钥，请输入本地密码")?;
+            json!({"cached":cached})
+        } else {
+            json!({"password":password,"create":create,"remember":remember})
+        };
         let mut engine = Engine::start(&h)?;
-        let r = engine.request("unlock", json!({"password":password,"create":create}))?;
+        let r = engine.request("unlock", data)?;
         if r["value"] != true {
             return Err(r["error"].as_str().unwrap_or(FAILED).to_owned());
+        }
+        if !automatic {
+            if remember {
+                let entry = credential(&h)?;
+                let marker = config(&h).map_err(|_| FAILED)?.join("remember-local");
+                entry
+                    .set_password(r["unlockKey"].as_str().ok_or(FAILED)?)
+                    .map_err(|_| STORAGE_ERROR)?;
+                if std::fs::write(marker, "1").is_err() {
+                    let _ = entry.delete_credential();
+                    return Err(FAILED.into());
+                }
+            } else {
+                forget(&h)?;
+            }
         }
         Ok(engine)
     })
@@ -153,9 +204,18 @@ pub async fn lock_local(window: WebviewWindow) -> Result<(), String> {
     }
     let app = window.app_handle().clone();
     check_write(&app)?;
+    let result = tauri::async_runtime::spawn_blocking({
+        let h = app.clone();
+        move || forget(&h)
+    })
+    .await
+    .map_err(|_| FAILED)?;
     stop(&app)?;
     if let Some(w) = app.get_webview_window("setup") {
-        show(w);
+        show(w.clone());
+        if result.is_err() {
+            let _ = w.eval("window.dispatchEvent(new Event('mailflow:forget-error'))");
+        }
     }
     Ok(())
 }

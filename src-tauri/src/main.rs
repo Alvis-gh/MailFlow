@@ -394,7 +394,7 @@ fn main() {
             TRAY.store(tray(h).is_ok(), Ordering::Relaxed);
             let setup = WebviewWindowBuilder::new(h, "setup", WebviewUrl::App("index.html".into()))
                 .title("MailFlow · 连接模式与设置")
-                .inner_size(540., 680.)
+                .inner_size(540., 750.)
                 .min_inner_size(440., 590.)
                 .center()
                 .visible(false)

@@ -69,6 +69,18 @@ def unlock(path, password, create):
         return key
 
 
+def remembered_key(path, cached):
+    try:
+        with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            row = db.execute("SELECT checkval FROM vault WHERE id=1").fetchone()
+        key = cached.encode("ascii")
+        if row and Fernet(key).decrypt(row[0]) == b"MailFlow":
+            return key
+    except (ValueError, InvalidToken, sqlite3.Error):
+        pass
+    raise Problem("自动解锁失败，请输入本地密码")
+
+
 class Store:
     """Adapt shared, parameterized mailbox queries to SQLite."""
 
@@ -276,11 +288,19 @@ def main(path):
             if not active:
                 if obj["path"] != "unlock":
                     raise Problem("请先解锁")
-                key = unlock(path, obj["data"]["password"], obj["data"]["create"])
+                data = obj["data"]
+                if "cached" in data:
+                    key = remembered_key(path, data["cached"])
+                else:
+                    key = unlock(path, data["password"], data["create"])
                 initialize(path, key)
                 active = True
                 threading.Thread(target=poll, daemon=True).start()
                 response = {"value": True}
+                if data.get("remember"):
+                    # The native host consumes this field. Never forward it to the webview.
+                    response["unlockKey"] = key.decode("ascii")
+                del data, obj, line, key
             else:
                 response = {"value": dispatch(obj["path"], obj.get("data") or {})}
         except Problem as exc:

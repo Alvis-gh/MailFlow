@@ -23,6 +23,8 @@
         <input id="password" type="password" minlength="10" maxlength="256" placeholder="至少 10 个字符" autocomplete="off">
         <input id="again" type="password" aria-label="确认本地密码" placeholder="再次输入本地密码" autocomplete="off">
         <small id="hint">用于加密邮箱凭据和规则。请妥善保管，忘记后无法找回。</small>
+        <label id="rememberRow"><input id="remember" type="checkbox">记住密码，下次自动进入</label>
+        <small id="rememberHelp">仅在私人电脑上勾选。锁定本机后需重新输入密码。</small>
       </fieldset>
       <fieldset id="remote" hidden>
         <p>使用企业账号登录。服务器会持续执行已启用的规则，即使你关闭电脑或切换到本地模式。</p>
@@ -37,7 +39,7 @@
     <div id="updateStatus" aria-live="polite"></div>
     <dialog id="release">
       <h2 id="headline"></h2><p id="notes"></p>
-      <p>安装后会重启应用。请保存草稿并关闭独立写信窗口。本地模式需重新解锁。</p>
+      <p>安装后会重启应用。请保存草稿并关闭独立写信窗口。未开启自动解锁时需重新输入本地密码。</p>
       <div id="progress" role="status"></div>
       <section><button id="later">稍后再说</button><button id="upgrade">下载并安装</button></section>
     </dialog>

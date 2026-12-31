@@ -1,6 +1,6 @@
 [package]
 name = "mailflow"
-version = "1.2.1"
+version = "1.2.2"
 edition = "2021"
 description = "MailFlow desktop email client"
 authors = ["MailFlow"]
@@ -16,3 +16,4 @@ tauri-plugin-single-instance = "2"
 open = "5"
 serde_json = "1"
 tauri-plugin-updater = "2"
+keyring = { version = "3.6.3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
