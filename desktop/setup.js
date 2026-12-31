@@ -19,23 +19,29 @@ function select(next) {
   el("again").hidden=info.running||info.exists;
   el("password").required=local&&!info.running;
   el("again").required=local&&!info.running&&!info.exists;
-  if(!info.running || !info.remembered) el("hint").textContent=info.running?"本机邮箱已解锁。切换前请保存草稿。":info.exists?"请输入本机密码，无需提供邮箱密码。":"用于加密邮箱凭据和规则。忘记后无法找回。";
+  if(!info.running || !info.remembered) el("hint").textContent=info.running?"本机邮箱已解锁，切换后会继续在后台运行。":info.exists?"请输入本机密码，无需提供邮箱密码。":"用于加密邮箱凭据和规则。忘记后无法找回。";
   el("go").disabled=!mode;
   el("go").textContent=!mode?"请选择模式":local?(info.running?"返回本地邮箱":info.exists?"解锁并进入":"创建本地邮箱空间"):"连接服务器";
   if (!local) clearSecrets();
 }
 function clearSecrets(){el("password").value=el("again").value="";}
-async function refresh(){
+let request=0;
+async function refresh(target){
+  const id=++request;
   if(busy)return;
-  info=await invoke("mode_info");
+  const state=await invoke("mode_info");
+  const site=await invoke("saved_site");
+  if(id!==request)return;
+  info=state;
   el("remember").checked=!!info.remembered;
   el("version").textContent="MailFlow "+info.version;
-  el("origin").value=await invoke("saved_site");
-  select(info.local?"local":el("origin").value?"server":"");
+  el("origin").value=site;
+  select(target || (info.local?"local":site?"server":""));
 }
 el("local").onclick=()=>select("local");
 el("server").onclick=()=>select("server");
 window.addEventListener("mailflow:setup",()=>{clearSecrets();refresh();});
+window.addEventListener("mailflow:choose",e=>{clearSecrets();refresh(e.detail);});
 window.addEventListener("mailflow:forget-error",()=>{note.textContent="无法完全清除自动解锁设置，请检查系统凭据库。";});
 window.addEventListener("pagehide",clearSecrets);
 form.addEventListener("submit",async event=>{
@@ -46,14 +52,14 @@ form.addEventListener("submit",async event=>{
   }
   await enter(false);
 });
-async function enter(automatic){
+async function enter(automatic,background=false){
   busy=true;
   el("go").disabled=true;
   note.textContent=mode==="local"?"正在准备本机邮箱…":"正在连接…";
   try{
-    if(mode==="local")await invoke("start_local",{
+    if(background||mode==="local")await invoke("start_local",{
       password:automatic?"":el("password").value,create:!info.exists,
-      remember:el("remember").checked,automatic
+      remember:el("remember").checked,automatic,background
     });
     else await invoke("connect",{site:el("origin").value.trim()});
     clearSecrets();note.textContent="";
@@ -69,7 +75,7 @@ async function enter(automatic){
   finally{busy=false;el("go").disabled=false;}
 }
 refresh().then(()=>{
-  if(info.local && info.exists && info.remembered && !info.running && !busy) return enter(true);
+  if(info.exists && info.remembered && !info.running && !busy) return enter(true,!info.local && !!el("origin").value);
 });
 let checking=false, installing=false, available="";
 async function check(manual=false){

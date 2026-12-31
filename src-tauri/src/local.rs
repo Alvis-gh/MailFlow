@@ -125,21 +125,22 @@ pub async fn start_local(
     create: bool,
     remember: bool,
     automatic: bool,
+    background: bool,
 ) -> Result<(), String> {
     if window.label() != "setup" {
         return Err("请从本地设置连接".into());
     }
     let app = window.app_handle().clone();
-    if let Some(w) = app.get_webview_window("local") {
-        show(w);
-        let _ = window.hide();
-        return Ok(());
+    if app.get_webview_window("local").is_some() {
+        return super::select_mode(&app, "local");
     }
-    check_write(&app)?;
+    if background && !automatic {
+        return Err(FAILED.into());
+    }
     let h = app.clone();
     let engine = tauri::async_runtime::spawn_blocking(move || -> Result<Engine, String> {
         let data = if automatic {
-            if create || !active(&h) || !remembered(&h) {
+            if create || !remembered(&h) {
                 return Err("请手动解锁本机邮箱".into());
             }
             let cached = credential(&h)?
@@ -173,19 +174,15 @@ pub async fn start_local(
     })
     .await
     .map_err(|_| FAILED)??;
-    check_write(&app)?;
-    let dir = config(&app).map_err(|_| FAILED)?;
-    std::fs::write(dir.join("local"), "1").map_err(|_| FAILED)?;
     *ENGINE.lock().map_err(|_| FAILED)? = Some(engine);
     if super::build_window(&app, None, "local").is_err() {
         stop(&app)?;
         return Err("无法打开本地邮箱".into());
     }
-    if let Some(w) = app.get_webview_window("mail") {
-        let _ = w.destroy();
+    if background && !active(&app) && app.get_webview_window("mail").is_some() {
+        return Ok(());
     }
-    let _ = window.hide();
-    Ok(())
+    super::select_mode(&app, "local")
 }
 
 pub fn stop(app: &AppHandle) -> Result<(), String> {
@@ -203,7 +200,13 @@ pub async fn lock_local(window: WebviewWindow) -> Result<(), String> {
         return Err(FAILED.into());
     }
     let app = window.app_handle().clone();
-    check_write(&app)?;
+    if app
+        .webview_windows()
+        .keys()
+        .any(|k| k.starts_with("write-local-"))
+    {
+        return Err("请先关闭本地写信窗口".into());
+    }
     let result = tauri::async_runtime::spawn_blocking({
         let h = app.clone();
         move || forget(&h)

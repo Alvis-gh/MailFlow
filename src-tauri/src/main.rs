@@ -81,14 +81,62 @@ fn show(w: WebviewWindow) {
     let _ = w.set_focus();
 }
 
+fn current(app: &AppHandle) -> &'static str {
+    if local::active(app) {
+        "local"
+    } else {
+        "mail"
+    }
+}
+
 fn restore(app: &AppHandle) {
     if let Some(w) = app
-        .get_webview_window("mail")
-        .or_else(|| app.get_webview_window("local"))
+        .get_webview_window(current(app))
         .or_else(|| app.get_webview_window("setup"))
     {
         show(w);
     }
+}
+
+fn select_mode(app: &AppHandle, target: &str) -> Result<(), String> {
+    let Some(w) = app.get_webview_window(target) else {
+        let setup = app.get_webview_window("setup").ok_or("无法打开设置")?;
+        show(setup.clone());
+        let mode = if target == "local" { "local" } else { "server" };
+        let _ = setup.eval(format!(
+            "window.dispatchEvent(new CustomEvent('mailflow:choose',{{detail:'{mode}'}}))"
+        ));
+        return Ok(());
+    };
+    let marker = config(app).map_err(|_| "无法打开设置")?.join("local");
+    if target == "local" {
+        fs::write(marker, "1").map_err(|_| "无法保存模式")?;
+    } else if marker.exists() {
+        fs::remove_file(marker).map_err(|_| "无法保存模式")?;
+    }
+    show(w);
+    for label in ["local", "mail", "setup"] {
+        if label != target {
+            if let Some(other) = app.get_webview_window(label) {
+                let _ = other.hide();
+            }
+        }
+    }
+    Ok(())
+}
+
+fn switch_mode(app: &AppHandle, target: &'static str) {
+    let h = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if target == "mail" && h.get_webview_window("mail").is_none() {
+            if let Some(site) = saved(&h) {
+                let _ = mail_window(&h, site);
+            }
+        }
+        if select_mode(&h, target).is_err() {
+            restore(&h);
+        }
+    });
 }
 
 #[tauri::command]
@@ -111,28 +159,20 @@ async fn connect(window: WebviewWindow, site: String) -> Result<(), String> {
     let dir = config(app).map_err(|_| "无法打开本机设置")?;
     if let Some(mail) = app.get_webview_window("mail") {
         if saved(app).as_ref() == Some(&url) {
-            show(mail);
-            let _ = window.hide();
-            return Ok(());
+            return select_mode(app, "mail");
         }
         if app
             .webview_windows()
             .keys()
-            .any(|k| k.starts_with("write-"))
+            .any(|k| k.starts_with("write-") && !k.starts_with("write-local-"))
         {
             return Err("请先关闭独立写信窗口".into());
         }
         mail.destroy().map_err(|_| "请退出后重试")?;
     }
-    local::check_write(app)?;
-    local::stop(app)?;
-    if dir.join("local").exists() {
-        fs::remove_file(dir.join("local")).map_err(|_| "无法保存模式")?;
-    }
     fs::write(dir.join("site"), url.as_str()).map_err(|_| "无法保存服务器地址")?;
     mail_window(app, url).map_err(|_| "无法打开邮箱，请检查地址后重试")?;
-    let _ = window.hide();
-    Ok(())
+    select_mode(app, "mail")
 }
 
 static NOTIFY: AtomicBool = AtomicBool::new(false);
@@ -158,16 +198,30 @@ fn build_window(app: &AppHandle, site: Option<Url>, label: &str) -> tauri::Resul
     } else {
         (WebviewUrl::App("client/index.html".into()),format!("window.__MAILFLOW_DESKTOP__=true;window.__MAILFLOW_LOCAL__=true;window.__MAILFLOW_WRITE__={compose};"))
     };
+    let h = app.clone();
+    let is_local = site.is_none();
+    let init = if compose {
+        init
+    } else {
+        init + "\n" + include_str!("switch.js")
+    };
     WebviewWindowBuilder::new(app, label, page)
+        .visible(compose || label == current(app))
         .title("MailFlow")
         .inner_size(if compose { 860. } else { 1280. }, 820.)
         .min_inner_size(800., 560.)
         .center()
         .disable_drag_drop_handler()
         .initialization_script(init)
-        .on_navigation(move |url| match &site {
-            Some(remote) => allowed(remote, url),
-            None => local_page(url),
+        .on_navigation(move |url| {
+            if !compose && url.as_str() == "https://switch.mailflow.invalid/" {
+                switch_mode(&h, if is_local { "mail" } else { "local" });
+                return false;
+            }
+            match &site {
+                Some(remote) => allowed(remote, url),
+                None => local_page(url),
+            }
         })
         .on_download(move |view, event| {
             use tauri::webview::DownloadEvent;
@@ -288,6 +342,8 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         app,
         &[
             &item("show", "打开 MailFlow")?,
+            &item("local", "本地独立模式")?,
+            &item("mail", "服务器模式")?,
             &item("write", "新窗口写邮件")?,
             &item("web", "在浏览器打开")?,
             &item("reload", "刷新邮箱")?,
@@ -305,9 +361,11 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(true)
         .on_menu_event(move |app, event| match event.id.as_ref() {
             "show" => restore(app),
+            "local" => switch_mode(app, "local"),
+            "mail" => switch_mode(app, "mail"),
             "write" => {
                 static NEXT: AtomicI64 = AtomicI64::new(0);
-                if app.get_webview_window("local").is_some() {
+                if local::active(app) && app.get_webview_window("local").is_some() {
                     let label = format!("write-local-{}", NEXT.fetch_add(1, Ordering::Relaxed));
                     let h = app.clone();
                     tauri::async_runtime::spawn(async move {
@@ -340,10 +398,16 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                 }
             }
             "reload" => {
-                if let Some(w) = app.get_webview_window("local") {
+                if let Some(w) = app
+                    .get_webview_window("local")
+                    .filter(|_| local::active(app))
+                {
                     let _ = w.reload();
                     show(w);
-                } else if let (Some(w), Some(site)) = (app.get_webview_window("mail"), saved(app)) {
+                } else if let (Some(w), Some(site)) = (
+                    app.get_webview_window("mail"),
+                    saved(app).filter(|_| !local::active(app)),
+                ) {
                     let _ = w.navigate(site);
                     show(w);
                 }
@@ -401,7 +465,8 @@ fn main() {
                 .on_navigation(local_page)
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .build()?;
-            if local::active(h) || !saved(h).is_some_and(|site| mail_window(h, site).is_ok()) {
+            let server_ready = saved(h).is_some_and(|site| mail_window(h, site).is_ok());
+            if local::active(h) || !server_ready {
                 setup.show()?;
                 setup.set_focus()?;
             }
