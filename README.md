@@ -4,7 +4,7 @@
 
 把企业邮箱、Outlook、QQ 和网易 163 的来信放进同一个收件箱。按账号查看未读、收发附件、管理自动回复。使用服务器模式时，关掉电脑后服务器仍会处理符合规则的新来信。
 
-[下载桌面版 1.2.4](https://github.com/Alvis-gh/MailFlow/releases/tag/v1.2.4) · [使用指南](docs/USAGE.md) · [自建服务](docs/DEPLOYMENT.md) · [路线图](ROADMAP.md) · [参与开发](CONTRIBUTING.md) · [MIT](LICENSE)
+[下载桌面版 1.3.0](https://github.com/Alvis-gh/MailFlow/releases/tag/v1.3.0) · [使用指南](docs/USAGE.md) · [自建服务](docs/DEPLOYMENT.md) · [路线图](ROADMAP.md) · [参与开发](CONTRIBUTING.md) · [MIT](LICENSE)
 
 ## 我该从哪里开始？
 
@@ -25,18 +25,18 @@
 | 平台 | 入口 |
 | --- | --- |
 | Web / PWA | 打开所在组织的 MailFlow 站点，支持安装的浏览器可添加到桌面 |
-| macOS 11.3+ | [Apple 芯片 DMG](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow_1.2.4_aarch64.dmg) |
-| Windows x64 | [个人安装 EXE](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow_1.2.4_x64-setup.exe) · [集中部署 MSI](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow_1.2.4_x64_en-US.msi) |
-| Linux x64 | [DEB](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow_1.2.4_amd64.deb) · [RPM](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow-1.2.4-1.x86_64.rpm) · [AppImage](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow_1.2.4_amd64.AppImage) |
+| macOS 11.3+ | [Apple 芯片 DMG](https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow_1.3.0_aarch64.dmg) |
+| Windows x64 | [个人安装 EXE](https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow_1.3.0_x64-setup.exe) · [集中部署 MSI](https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow_1.3.0_x64_en-US.msi) |
+| Linux x64 | [DEB](https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow_1.3.0_amd64.deb) · [RPM](https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow-1.3.0-1.x86_64.rpm) · [AppImage](https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow_1.3.0_amd64.AppImage) |
 
-1.0.0 用户请手动安装一次 1.2.4，以后可从菜单栏或托盘选择「检查更新」。[校验文件](https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/SHA256SUMS)可用于核对下载完整性。macOS 安装包尚未公证。Windows 尚无发布者签名。Intel Mac 请使用网页版。Windows 和 Linux 尚待真机验收。
+1.0.0 用户请手动安装一次 1.3.0，以后可从菜单栏或托盘选择「检查更新」。[校验文件](https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/SHA256SUMS)可用于核对下载完整性。macOS 安装包尚未公证。Windows 尚无发布者签名。Intel Mac 请使用网页版。Windows 和 Linux 尚待真机验收。
 
 ## 第一次使用
 
 1. **绑定邮箱**。进入「我的邮箱」→「添加邮箱」。QQ 和 163 使用客户端授权码。Outlook 的[桌面授权](docs/DESKTOP.md#本地连接-outlook)与[服务端授权](docs/DEPLOYMENT.md#outlook-个人版)配置不同。
 2. **集中处理来信**。「所有收件箱」按时间合并邮件，滚动加载历史记录。打开未读邮件后同步状态。各页面独立记住上次选择的邮箱。
 3. **设置自动回复**。例如让来自 `orders@example.com` 且主题含「询价」的邮件收到确认函。先试运行，再用测试邮箱核对回复记录。数字小的规则优先，每封来信最多命中一条。
-4. **了解发送边界**。1.3.0 源码支持[富文本、多人收件、抄送、密送和独立邮箱签名](docs/USAGE.md)。手动发送和规则回复最多 10 个附件，合计 20 MiB。1.2.4 安装包的上限仍为 2 MiB。自动回复有防循环和限频保护。请勿把敏感文件放进面向整个域名的规则。[查看具体限制](docs/USAGE.md#自动回复边界)
+4. **了解发送边界**。1.3.0 支持[富文本、多人收件、抄送、密送和独立邮箱签名](docs/USAGE.md)。手动发送和规则回复最多 10 个附件，合计 20 MiB。自动回复有防循环和限频保护。请勿把敏感文件放进面向整个域名的规则。[查看具体限制](docs/USAGE.md#自动回复边界)
 
 ## 自托管架构
 

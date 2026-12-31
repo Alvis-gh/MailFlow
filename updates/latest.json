@@ -1,30 +1,30 @@
 {
-  "version": "1.2.4",
-  "notes": "## MailFlow 1.2.4\n\n- Outlook 后台逐页处理来信，完成整轮后保存进度。IMAP 按 UID 分批处理，遇到缺失的邮件头时保留上次进度并重试。\n- 本地和服务器同时绑定同一邮箱时，共用回复记录和限额。先取得发送权的一端负责回复，发送结果未知时不自动重发。\n- 后台分别调度各个邮箱，单个邮箱响应慢或出错时其他邮箱可以继续同步。\n\n## 升级前请注意\n\n自建站点请先更新 API、后台任务和网页，再升级桌面端。双模式防重适用于同一站点账号下的相同邮箱地址。不同站点、别名、外部自动回复规则不在保护范围内。\n\n仅使用本地模式且未配置站点时无需服务器。已配置站点时请保持登录。站点未升级、过期或暂时不可达时，本地仍可收信，自动回复会等待校验，超过 24 小时的旧信不会补发。\n\n## 下载\n\n从 1.2.0 起 Mac 仅支持 Apple 芯片，请选择 aarch64.dmg。Intel Mac 可继续使用网页版。Windows x64 选择 setup.exe 或 MSI。Linux x64 选择 DEB、RPM 或 AppImage。app.tar.gz 用于应用内升级。可通过 SHA256SUMS 校验下载文件。\n\n本地模式下需联网并保持运行、解锁和唤醒才能处理邮件。服务器模式下后台规则可持续执行。Mac 尚未公证，Windows 暂无发布者签名。Windows 和 Linux 未完成真机升级测试。\n\n[桌面使用与升级说明](https://github.com/Alvis-gh/MailFlow/blob/main/docs/DESKTOP.md)",
+  "version": "1.3.0",
+  "notes": "## MailFlow 1.3.0\n\n- 写信、回复、转发和自动回复支持富文本。阅读时可切换纯文本，默认过滤外部图片、样式和脚本。\n- 支持多人收件、抄送和密送，地址去重后每封最多 50 人。需要保密的地址请只放在密送栏。\n- 每封邮件最多附带 10 个文件，合计 20 MiB。单个附件可下载至 25 MiB。Outlook 大附件通过草稿上传，实际投递还受邮箱服务商限制。\n- 在「我的邮箱」为每个发信地址设置独立签名。手动写信默认附带签名，自动回复可按规则勾选。\n\n## 升级说明\n\n自建服务器请先备份，按[升级步骤](https://github.com/Alvis-gh/MailFlow/blob/main/docs/DEPLOYMENT.md)更新数据库、依赖、网页和反向代理。桌面独立模式会在解锁时自动建表。Outlook 如提示需要写入权限，请在「我的邮箱」重新授权。\n## 下载\n\n从 1.2.0 起 Mac 仅支持 Apple 芯片，请选择 aarch64.dmg。Intel Mac 可继续使用网页版。Windows x64 选择 setup.exe 或 MSI。Linux x64 选择 DEB、RPM 或 AppImage。app.tar.gz 用于应用内升级。可通过 SHA256SUMS 校验下载文件。\n\n本地模式下需联网并保持运行、解锁和唤醒才能处理邮件。服务器模式下后台规则可持续执行。Mac 尚未公证，Windows 暂无发布者签名。Windows 和 Linux 未完成真机升级测试。\n\n[桌面使用与升级说明](https://github.com/Alvis-gh/MailFlow/blob/main/docs/DESKTOP.md)",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow_macOS-arm64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcCtPa01YeXhwYTRidjI0ZXlTY3NBV0ZVWDlnZ3l4N2UxcUVWdVhGaUdDbjN5UExhUURjQzMwZVpRQ3NxMkRVb0ZiQVJVWVJTUDVnNUlEc3ExUTU3WWdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAwNTAzCWZpbGU6TWFpbEZsb3dfbWFjT1MtYXJtNjQuYXBwLnRhci5negl2ZXJzaW9uOjEuMi40CkUvaGNVbnhHVjVXcllVN2pkYTBTbHRHb09OZmNlWmFDNlhZckxxRUM2NEJoTUFLTlQ4bGlEMUV4VERMTjZJZmRKdDJuVDQvZmxzMVdIYkhBVm16bUNBPT0K"
+      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow_macOS-arm64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcHllNFB6K0hMUSsxWDB6Ky9DR3RRbExwWHorQ255SkFvMzQzbTFtb3p2dklqVVdiVVVuRkZCdjNuNU52b0Joa0FGQk1VQk9CUDhnNSs2Ly8rV1l0eUFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAyMTg1CWZpbGU6TWFpbEZsb3dfbWFjT1MtYXJtNjQuYXBwLnRhci5negl2ZXJzaW9uOjEuMy4wCi9WVTFNQ0pUb2NCRVl2TVNmdEx1NTdmZUNqcksvek9QSkp2dEhGUDgrUlhlRGdLNzN6NTltcVA1dEpJQzk3T2hxbzVYM0FoM3hEdkFPUEVUcEE3NEN3PT0K"
     },
     "windows-x86_64-nsis": {
-      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow_1.2.4_x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcDAyaE5kRGlqWUo1SHBQOTE5ZVBUR1dlZitzVUZLeWNJaXNpcEcyY0w0amxDaklHeXZDVWdIa0RIRmNabWhFL2ZBaXFnKzNleStjU1BxT0tpUXR6U3drPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAwNTAzCWZpbGU6TWFpbEZsb3dfMS4yLjRfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMi40CjZIa3kyYmNVYU1QV0ZYc2l6UEd5NnRqUGFja0pBKzdIVE1uM2dBMTVpTEU1b3poVCtrb01DVm13K0c2SXpTck4wSXh4ZVBUb2VmTGs2UnkwRzBjVEFBPT0K"
+      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow_1.3.0_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcHdyaVc0bWlpUzdYK3FHY2JCdmM2RzJPRXcyRGxRL1hMb2pGTnVDT3FTTzl1TjNiK2xuNndZRFU5NmhHamUyNGVUQXl1OUZrZTl2U0hxdno4SHZzY3dFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAyMTg1CWZpbGU6TWFpbEZsb3dfMS4zLjBfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuMy4wClFaMWhFcnBZYy95ejhmU3FxL3hieWNSeHZKL0dHL3cxRUxwMTg2d0FKSVpwTjJuZVN4d09LcTF3R3NpY3lsaEhkUlArRTltRml5dHA4N3BWdndreUJRPT0K"
     },
     "windows-x86_64-msi": {
-      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow_1.2.4_x64_en-US.msi",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcDNxaW92RzI5dkhrbzdkUkNnaHZYd29talJPaU9zL2dSVWgzeXBUbXFMalZoajI2a1RNNm9CajFDOFRPZUswdmlrVkdZcENhWVIxbjhaMUFsQkFWZXd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAwNTA0CWZpbGU6TWFpbEZsb3dfMS4yLjRfeDY0X2VuLVVTLm1zaQl2ZXJzaW9uOjEuMi40CmRFVE1IRy84ZGdsVW9YR0NITk5ZeTJ3bTB1OHhpdGoyaFROcnUya0plYjZDOEVjakhlWUtoamJ6ZjN4dWJIQkZ0N2lDZzlrRHR5bEZvMG9WekIxTEJ3PT0K"
+      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow_1.3.0_x64_en-US.msi",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcDR3MS9jdWM1NDl0N1JDYXVEYVdaYkN1VVY0VmwzQm52S3NNdXNCWmZ1dHI2ZmZEakNLaWNYSEd0VjJ2WEJVMERzTWw0cURtT3grZzNkNzNOTFBNN1FVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAyMTg2CWZpbGU6TWFpbEZsb3dfMS4zLjBfeDY0X2VuLVVTLm1zaQl2ZXJzaW9uOjEuMy4wCjl5bDlhSUFWQ0VmNjZQNDRURW5DRHhCeW80ZTJ3OTdOcUxGaER2NVRqL3lSSkVPWG1XeTJoMHRRTE5ZaVAxRExVbXIxVVpwdVlGbFVSN3Z0WkYrV0R3PT0K"
     },
     "linux-x86_64-appimage": {
-      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow_1.2.4_amd64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcHlNa0pIcXBlU3BiVXMxZ0dXSkFpNzFXdmVUK2pBcEVocUI1TmgyelFqeTBPNTdpN0Y2RjN5cEZvN0J3RTVRcWNmdWIzU0RuZ0lLTStycmY2NDRzSmdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAwNTA0CWZpbGU6TWFpbEZsb3dfMS4yLjRfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjoxLjIuNAoxNVBVU1BNbVpkcEdTUy9BekR5dmV4ZW9NbmJPNmE1THo1T25ZTElLbzNZWmVpZ3AvOFJjZ3N4a0I2c0dtOURramt2VXRuN1RqZ0s0VnQ2QTNibVBEUT09Cg=="
+      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow_1.3.0_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcDNrZU5aRkQxd3JCcWZSOFp6aDhaMnJKZnArMDNzYmhrZUNzN0p3S1l2MFZpajM0WWJ4RXoxaGpqK3R5RXBjRUkySjBUMUlCTWNJWjVHQVNHM2MwZWd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAyMTg2CWZpbGU6TWFpbEZsb3dfMS4zLjBfYW1kNjQuQXBwSW1hZ2UJdmVyc2lvbjoxLjMuMAphZUlUamxuWFljRlc2OXRvNUxVckQzRGZUY1NnL2NYSGlCNEI3WEdKazZENEV3SDBKc1JGMllxMXFVRklIT2x3OWFNYVlEL2plWXVOM09Eekl6WXZDUT09Cg=="
     },
     "linux-x86_64-deb": {
-      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow_1.2.4_amd64.deb",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcHk5dGlsQk1yZ1ZiL2ZWeXl6STBYblBvdkd6M01oR2czMTdBUVYzTDhPc2hVNkRmUGU3MVgyN2RLT0tiUHc4ckxOemw1Ym4ramVYYzBjZlpkbGdIbGdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAwNTA0CWZpbGU6TWFpbEZsb3dfMS4yLjRfYW1kNjQuZGViCXZlcnNpb246MS4yLjQKNXFwUnJYWU5IZkJ4a0Y4STBkUFkvbGtEZnZHWnRuV1I0NjFVNGFsQ2QwcVV1bkFNZjNoZWdVSUtpSEdhTWQ5TFhvekhvTEJqTVZEVVRtT3ZqdkNuQnc9PQo="
+      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow_1.3.0_amd64.deb",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcHlDdWZ1WU5NN2FmREJUbmk4bytNMW5RTHNqLzhJSDRYaExPdCtZMzBVQm1LU3JUSjdIVjdXWUJBOVBwUVdRV2t4TmE1bFk5L3VrZ3k2Q2hyZUVFNXdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAyMTg2CWZpbGU6TWFpbEZsb3dfMS4zLjBfYW1kNjQuZGViCXZlcnNpb246MS4zLjAKcGh3Q2RoM2t0UHpZd3Jkc3FnMTJVakt6Slk1eStBNS9nNVhJTDhEd3o2Zkkzd0dDdlZIOURwNHdVM1BDSm9rd0p4OHpxY0Fod2U4dWZjbzllcU05RHc9PQo="
     },
     "linux-x86_64-rpm": {
-      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.2.4/MailFlow-1.2.4-1.x86_64.rpm",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcHpkd0R4c1FyT2NnenMzam5Iclh1T2tzaEJCbVNLZVJJWTBhM3M1TWwxZFBXNFQwMDIvMWl4bDNEa3NiUk05VVZHb2wzZElleWs3UFNxYWw5Z3NUWmdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAwNTA0CWZpbGU6TWFpbEZsb3ctMS4yLjQtMS54ODZfNjQucnBtCXZlcnNpb246MS4yLjQKa2o3bGV0SC9IbnpWY2VHVmN6NW1zOGJpblF6Q3ZHeVNUWFFSK211bjltSGl1TlRmbkpreUNrcEFqNnVidG1EaE51aTBRZVBhQUtSQU9ySG1xeXg3Q3c9PQo="
+      "url": "https://github.com/Alvis-gh/MailFlow/releases/download/v1.3.0/MailFlow-1.3.0-1.x86_64.rpm",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRdHJ2cmdMemNDcHdlUmZPVkF4SkVPV0hLUEIyWnVQNnV0ajlWSXVjUnE1RzhBL051SENNVzdqZVZsNVZjY1pCaXZXbzhGOXkweHRBZXd4TlFGU09LazNqQmV2eEpaZXd3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NzAyMTg2CWZpbGU6TWFpbEZsb3ctMS4zLjAtMS54ODZfNjQucnBtCXZlcnNpb246MS4zLjAKbm5GeERTTmJGbVNnNGgyTDRBa3J4eXdtUkxDTHZXeWFRZ05GaXlpVWpXb3VuUXJROUVVS0tWVFRuaGpQU1dya3BkMGpPTUFyY0dKaTJ5bFVDU3BnQkE9PQo="
     }
   }
 }
